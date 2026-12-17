@@ -163,6 +163,11 @@ things make the engine use it:
 - at 4:3 and 16:10 the screen's orthographic cameras (x within +-aspect, y +-1) zoom out to 16:9's
   width: the pause menu is laid out for 16:9 and would lose its sides. All twelve are set once at boot
   from the same call (0x4226b2), so the main menu's flat layer and backdrop zoom out with it.
+- the 3D previews in the 2D interface (the ship-select screen's ships) are rendered into atlas cells
+  of the widened scene targets, which the engine lays out centred as 16:9 and samples with UVs
+  normalised to that layout; the rasterizer moves the cells' viewports and screen scissors to the
+  scaled layout position and adjusts the preview light shaders' constant buffers (UV matrix, cell
+  centre and x scale) to match (`gpu/shadps4/video_core/renderer_vulkan/vk_rasterizer.cpp`).
 
 The main menu's backdrop only covers the middle 16:9, so the menus show dark sides (dark bands
 above and below at 4:3), and the pause menu darkens only the middle 16:9; the HUD stays within

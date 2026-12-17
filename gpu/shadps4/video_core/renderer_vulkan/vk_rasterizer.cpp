@@ -35,6 +35,26 @@
 
 namespace Vulkan {
 
+/// resogun: whether this draw is one of the ship-preview atlas cells (or the light volumes that
+/// light them) that must be remapped at a non-16:9 width, and the remap: pixels move by
+/// (x - offset) * ratio, so UVs (normalised by the target width) move by ratio * u + uv_shift.
+static bool PreviewAtlasRemap(const AmdGpu::Regs& regs, const AmdGpu::CbDbExtent& extent,
+                              float& ratio, float& offset, float& uv_shift) {
+    if (!extent.Valid() || !regs.viewport_control.xoffset_enable ||
+        !regs.viewport_control.xscale_enable || regs.viewports[0].xscale <= 0.0f) {
+        return false;
+    }
+    const float width = float(extent.width);
+    const float layout = float(extent.height) * 16.0f / 9.0f;
+    if (width == layout || 2.0f * regs.viewports[0].xscale >= width) {
+        return false;
+    }
+    ratio = width / layout;
+    offset = (width - layout) * 0.5f;
+    uv_shift = -offset / layout;
+    return true;
+}
+
 static Shader::PushData MakeUserData(const AmdGpu::Regs& regs) {
     // TODO(roamic): Add support for multiple viewports and geometry shaders when ViewportIndex
     // is encountered and implemented in the recompiler.
@@ -2056,7 +2076,42 @@ void Rasterizer::BindBuffers(const Shader::Info& stage, const PreparedStage* pre
             if (!desc.IsSpecial()) {
                 push_data.AddOffset(binding.buffer, 0);
             }
-            buffer_infos.emplace_back(constant_ring->Handle(), ring->offset, ring->size);
+            // resogun: the preview light-volume shaders use the scene targets with UVs and
+            // viewport centres built into their constant buffers for the engine's centred 16:9
+            // atlas cells; follow the cell remap (see UpdateViewportScissorState) by rewriting
+            // those constants into a host copy.
+            float atlas_ratio = 1.0f, atlas_offset = 0.0f, atlas_shift = 0.0f;
+            bool replaced = false;
+            if (stage.pgm_hash == 0x921e3f9f && ring->size == 36 * sizeof(float) &&
+                PreviewAtlasRemap(Regs(), CbExtent(0), atlas_ratio, atlas_offset, atlas_shift)) {
+                // Vertex shader: the UV matrix is rows 4..7 (x, y, z, w at indices 16..31): the
+                // x row also carries the w component at indices 19, 23, 27, 31.
+                std::array<float, 36> data{};
+                std::memcpy(data.data(), constant_ring->Data(ring->offset), sizeof(data));
+                for (const u32 i : {16u, 20u, 24u, 28u}) {
+                    data[i] = atlas_ratio * data[i] + atlas_shift * data[i + 3u];
+                }
+                auto& stream = buffer_cache.GetStreamBuffer();
+                const u64 offset = stream.Copy(data.data(), sizeof(data), alignment);
+                buffer_infos.emplace_back(stream.Handle(), offset, sizeof(data));
+                replaced = true;
+            } else if (stage.pgm_hash == 0x6811235d && ring->size == 8 * sizeof(float) &&
+                       PreviewAtlasRemap(Regs(), CbExtent(0), atlas_ratio, atlas_offset, atlas_shift)) {
+                // Fragment shader: data[0] scales cell-local x, and data[4] is the cell centre in
+                // target UV; the remap stretches the cell by atlas_ratio around its new centre.
+                std::array<float, 8> data{};
+                std::memcpy(data.data(), constant_ring->Data(ring->offset), sizeof(data));
+                const float old_centre = 0.5f - data[4];
+                data[4] = 0.5f - (atlas_ratio * old_centre + atlas_shift);
+                data[0] /= atlas_ratio;
+                auto& stream = buffer_cache.GetStreamBuffer();
+                const u64 offset = stream.Copy(data.data(), sizeof(data), alignment);
+                buffer_infos.emplace_back(stream.Handle(), offset, sizeof(data));
+                replaced = true;
+            }
+            if (!replaced) {
+                buffer_infos.emplace_back(constant_ring->Handle(), ring->offset, ring->size);
+            }
         } else if (desc.IsSpecial()) {
             if (desc.buffer_type == Shader::BufferType::GdsBuffer) {
                 const auto* gds_buf = buffer_cache.GetGdsBuffer();
@@ -2976,7 +3031,12 @@ void Rasterizer::UnmapMemory(VAddr addr, u64 size) {
 }
 
 void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool is_indexed) const {
-    UpdateViewportScissorState();
+    // resogun: the ship-preview geometry shader and the light-volume shader that lights the
+    // previews, whose draws render into atlas cells of the scene targets (see
+    // UpdateViewportScissorState). Hashes as the frame capture lists them.
+    const u64 vs_hash = pipeline ? pipeline->GetStage(Shader::SwStage::Vertex).pgm_hash : 0;
+    const bool preview_atlas = vs_hash == 0x89c5e270 || vs_hash == 0x921e3f9f;
+    UpdateViewportScissorState(preview_atlas);
     UpdateDepthStencilState();
     UpdatePrimitiveState(is_indexed);
     UpdateRasterizationState();
@@ -2989,7 +3049,36 @@ void Rasterizer::UpdateDynamicState(const GraphicsPipeline* pipeline, const bool
                              [&](auto&& command) { scheduler.Record(std::move(command)); });
 }
 
-void Rasterizer::UpdateViewportScissorState() const {
+namespace {
+
+/// resogun: the intended centre of an atlas cell whose guest xoffset wrapped past 2^32 (the
+/// engine computes it in unsigned arithmetic from the layout left edge, which is negative at
+/// narrower-than-16:9 widths). The wrapped float loses low bits, so pick the grid centre whose
+/// own wrapped form (unsigned left edge converted to float, plus the half width) matches.
+/// Grid cells tile the layout width; the big preview cell is half of it wide.
+float PreviewAtlasCentre(float wrapped, float xscale, float offset, float layout) {
+    float best = wrapped - 4294967296.0f;
+    float best_err = 1e30f;
+    // The small preview cells tile the layout in ten columns; the large preview is half its
+    // width. The engine's cell xscale is rounded (95.5 or 96 at 1080p), so use the pitch.
+    const float cell = xscale < layout * 0.125f ? layout * 0.1f : layout * 0.5f;
+    for (float left = 0.0f; left + cell <= layout + 1.0f; left += cell) {
+        const float centre = left + xscale + offset;
+        const auto lu = static_cast<u32>(static_cast<s32>(centre - xscale));
+        const float by_add = static_cast<float>(lu) + xscale;
+        const float by_sum = static_cast<float>(lu + static_cast<u32>(xscale));
+        const float err = std::min(std::fabs(by_add - wrapped), std::fabs(by_sum - wrapped));
+        if (err < best_err) {
+            best_err = err;
+            best = centre;
+        }
+    }
+    return best;
+}
+
+} // namespace
+
+void Rasterizer::UpdateViewportScissorState(bool preview_atlas) const {
     const auto& regs = Regs();
 
     const auto combined_scissor_value_tl = [](s16 scr, s16 win, s16 gen, s16 win_offset) {
@@ -3000,9 +3089,26 @@ void Rasterizer::UpdateViewportScissorState() const {
     };
     const bool enable_offset = !regs.window_scissor.window_offset_disable;
 
+    // resogun: ship previews render into atlas cells of the scene targets, and the light volumes
+    // that light them draw into the same cells: the engine centres a 16:9 layout (1920 or 3840
+    // wide) in the actual target and later samples the cells with UVs normalised by the layout
+    // width, so at any other width the cells (viewport and screen scissor alike) must move to
+    // where those UVs sample them. Full-target passes (all other draws) keep their viewport.
+    bool atlas = false;
+    float atlas_ratio = 1.0f, atlas_offset = 0.0f, atlas_shift = 0.0f, atlas_layout = 0.0f;
+    if (preview_atlas && PreviewAtlasRemap(regs, CbExtent(0), atlas_ratio, atlas_offset, atlas_shift)) {
+        atlas = true;
+        atlas_layout = float(CbExtent(0).height) * 16.0f / 9.0f;
+    }
+    // Remap the screen scissor's own bounds before combining: the engine's centred layout may
+    // place left cells at negative coordinates, which the combine step clamps to 0.
+    const auto remap_scissor_x = [&](s16 x) {
+        return atlas ? s16((float(x) - atlas_offset) * atlas_ratio) : x;
+    };
+
     AmdGpu::Scissor scsr{};
     scsr.top_left_x = combined_scissor_value_tl(
-        regs.screen_scissor.top_left_x, s16(regs.window_scissor.top_left_x),
+        remap_scissor_x(regs.screen_scissor.top_left_x), s16(regs.window_scissor.top_left_x),
         s16(regs.generic_scissor.top_left_x),
         enable_offset ? regs.window_offset.window_x_offset : 0);
     scsr.top_left_y = combined_scissor_value_tl(
@@ -3010,7 +3116,7 @@ void Rasterizer::UpdateViewportScissorState() const {
         s16(regs.generic_scissor.top_left_y),
         enable_offset ? regs.window_offset.window_y_offset : 0);
     scsr.bottom_right_x = combined_scissor_value_br(
-        regs.screen_scissor.bottom_right_x, regs.window_scissor.bottom_right_x,
+        remap_scissor_x(regs.screen_scissor.bottom_right_x), regs.window_scissor.bottom_right_x,
         regs.generic_scissor.bottom_right_x,
         enable_offset ? regs.window_offset.window_x_offset : 0);
     scsr.bottom_right_y = combined_scissor_value_br(
@@ -3067,10 +3173,18 @@ void Rasterizer::UpdateViewportScissorState() const {
             viewport.width = float(std::min<u32>(instance.GetMaxViewportWidth(), 16_KB));
             viewport.height = float(std::min<u32>(instance.GetMaxViewportHeight(), 16_KB));
         } else {
-            const auto xoffset = vp_ctl.xoffset_enable ? vp.xoffset : 0.f;
-            const auto xscale = vp_ctl.xscale_enable ? vp.xscale : 1.f;
+            auto xoffset = vp_ctl.xoffset_enable ? vp.xoffset : 0.f;
+            auto xscale = vp_ctl.xscale_enable ? vp.xscale : 1.f;
             const auto yoffset = vp_ctl.yoffset_enable ? vp.yoffset : 0.f;
             const auto yscale = vp_ctl.yscale_enable ? vp.yscale : 1.f;
+
+            if (atlas && i == 0) {
+                if (xoffset > 1e6f) {
+                    xoffset = PreviewAtlasCentre(xoffset, xscale, atlas_offset, atlas_layout);
+                }
+                xoffset = (xoffset - atlas_offset) * atlas_ratio;
+                xscale *= atlas_ratio;
+            }
 
             viewport.x = xoffset - xscale;
             viewport.y = yoffset - yscale;
