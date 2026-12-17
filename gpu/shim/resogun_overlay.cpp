@@ -408,10 +408,12 @@ void ChangeDisplayRow(int row, int delta) {
         break;
     }
     case RowFps: s.frame_rate = StepValue(G::FrameRates, s.frame_rate.load(), delta); break;
-    case RowRender:
-        s.render_resolution = s.render_resolution == ResogunSettings::Render4k ? ResogunSettings::Render1080p
-                                                                                   : ResogunSettings::Render4k;
+    case RowRender: {
+        static constexpr std::array<int, 4> renders{ResogunSettings::Render4k, ResogunSettings::Render1080p,
+                                                    ResogunSettings::Render720p, ResogunSettings::Render480p};
+        s.render_resolution = StepValue(renders, s.render_resolution.load(), delta);
         break;
+    }
     case RowSharpen: s.sharpening = !s.sharpening; break;
     case RowHdr: s.hdr = !s.hdr; break;
     default: return;
@@ -496,11 +498,13 @@ DisplayRowText DisplayRowAt(int row) {
     }
     case RowRender: {
         const int value = s.render_resolution;
-        std::string text = value == ResogunSettings::Render4k ? "4K (3840 x 2160)" : "1080p";
+        std::string text = value == ResogunSettings::Render4k ? "4K (3840 x 2160)"
+            : value == ResogunSettings::Render720p ? "720p"
+            : value == ResogunSettings::Render480p ? "480p" : "1080p";
         if (value != s.startup_render_resolution) text += "  (after restart)";
         return {"Render resolution", text,
-                "4K as on PS4 Pro, filtered down to the window: sharper. 1080p as on PS4: lighter on the GPU. "
-                "Applies after a restart."};
+                "4K as on PS4 Pro, filtered down to the window: sharper. 1080p as on PS4; 720p and 480p render "
+                "the scene smaller, lighter still on the GPU. Applies after a restart."};
     }
     case RowSharpen:
         return {"Sharpening", s.sharpening ? "On" : "Off",

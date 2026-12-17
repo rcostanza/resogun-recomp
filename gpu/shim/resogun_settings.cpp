@@ -82,9 +82,11 @@ void Set(Values& v, const std::string& key, const std::string& value) {
     } else if (key == "render_resolution") {
         std::string lower;
         for (const char c : value) lower += char(std::tolower(static_cast<unsigned char>(c)));
-        v.startup_render_resolution = v.render_resolution = lower == "1080p" ? Render1080p : Render4k;
-        if (!lower.empty() && lower != "1080p" && lower != "4k" && lower != "2160p") {
-            std::printf("Settings: render_resolution=%s is not 1080p or 4k; using 4k\n", value.c_str());
+        v.startup_render_resolution = v.render_resolution = lower == "1080p" ? Render1080p
+            : lower == "720p" ? Render720p : lower == "480p" ? Render480p : Render4k;
+        if (!lower.empty() && lower != "1080p" && lower != "4k" && lower != "2160p" && lower != "720p" &&
+            lower != "480p") {
+            std::printf("Settings: render_resolution=%s is not 1080p, 4k, 720p or 480p; using 4k\n", value.c_str());
         }
     } else if (const auto cheat = std::find(std::begin(CheatKeys), std::end(CheatKeys), key);
                cheat != std::end(CheatKeys)) {
@@ -310,4 +312,8 @@ extern "C" int resogun_cheats(void) {
 
 extern "C" int resogun_render_4k(void) {
     return ResogunSettings::Get().startup_render_resolution == ResogunSettings::Render4k;
+}
+
+extern "C" int resogun_scene_height(void) {
+    return ResogunSettings::SceneHeight(ResogunSettings::Get().startup_render_resolution);
 }

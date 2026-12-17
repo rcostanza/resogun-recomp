@@ -54,6 +54,15 @@ int main() {
     c = PickFullscreen(true, Aspect16x10, {2560, 1440}, modes1610);
     assert((c.mode == Size{2560, 1600} && c.picture == Size{2560, 1600}));
 
+    // Render resolutions below 1080p: the base scene's height, and a 1080-line width scaled to
+    // it (nearest even pixel: 854 for 1920 at 480 lines, 1706 for 2560 at 720).
+    assert(SceneHeight(Render1080p) == 1080 && SceneHeight(Render4k) == 1080);
+    assert(SceneHeight(Render720p) == 720 && SceneHeight(Render480p) == 480);
+    assert(ScaledWidth(1920, 720) == 1280 && ScaledWidth(960, 720) == 640);
+    assert(ScaledWidth(1920, 480) == 854 && ScaledWidth(960, 480) == 426);
+    assert(ScaledWidth(2560, 720) == 1706 && ScaledWidth(3840, 480) == 1706);
+    assert(ScaledWidth(1920, 1080) == 1920 && ScaledWidth(1292, 1080) == 1292);
+
     // A window moving to another shape takes the size nearest in height.
     assert((NearestHeight({{3440, 1440}, {2560, 1080}, {1720, 720}}, 1080) == Size{2560, 1080}));
     assert((NearestHeight({{3840, 1080}, {2560, 720}}, 1440) == Size{3840, 1080}));

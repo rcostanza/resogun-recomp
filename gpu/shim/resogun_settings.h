@@ -40,9 +40,27 @@ inline constexpr std::string_view CheatKeys[CheatCount] = {"cheat_invulnerabilit
                                                            "cheat_no_multiplier_decay"};
 
 /// Size the game renders at (key render_resolution): the PS4's 1080p, or the PS4 Pro's 2160p
-/// (PS4 Pro mode and a 3840x2160 video out, loader.c mount_boot_config_4k).
-enum RenderResolution : int { Render1080p = 0, Render4k, RenderResolutionCount };
-inline constexpr std::string_view RenderResolutionKeys[RenderResolutionCount] = {"1080p", "4k"};
+/// (PS4 Pro mode and a 3840x2160 video out, loader.c mount_boot_config_4k). 720p and 480p are
+/// base (non-Pro) modes whose scene targets are scaled down at creation (src/runtime_game.c
+/// runtime_game_widen): the engine has no such sizes of its own, but creating every scene
+/// target smaller, with the display buffers and the video out pane to match, keeps its own
+/// size arithmetic (viewports, the preview atlas layout) consistent at the smaller size.
+enum RenderResolution : int { Render1080p = 0, Render4k, Render720p, Render480p, RenderResolutionCount };
+inline constexpr std::string_view RenderResolutionKeys[RenderResolutionCount] = {"1080p", "4k", "720p", "480p"};
+
+/// Height of the base-mode scene in lines for a RenderResolution (1080 for 1080p and 4k, whose
+/// checkerboard scene is native): the 720p and 480p scene targets are this/1080 of the PS4's.
+inline int SceneHeight(int render) {
+    return render == Render720p ? 720 : render == Render480p ? 480 : 1080;
+}
+
+/// A base-mode width scaled from the 1080-line size to a scene of `scene_height` lines, to the
+/// nearest even pixel (854 for 1920 at 480), as runtime_game.c scales the engine's display row.
+inline int ScaledWidth(int width, int scene_height) {
+    if (scene_height == 1080) return width;
+    const int scaled = int((1LL * width * scene_height + 1080) / 2160) * 2;
+    return scaled > 0 ? scaled : 2;
+}
 
 /// The game's display width at 2160 lines for an output of w x h: 3840 (16:9) for a 16:9 output
 /// (within 1%: 1366x768 is 16:9), else from 2880 (4:3) to 7680 (32:9), in steps of 16 so the

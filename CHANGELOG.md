@@ -7,6 +7,7 @@ text as a break.
 
 ## v0.16
 
+- Added 480p and 720p rendering resolution options. These will reduce GPU usage, useful for lower spec devices
 - Fixed the ship-select screen's ship previews at aspect ratios other than 16:9
 - Fixed 21:9 and 32:9 crashing when loading a level with render_resolution=1080p
 - On 21:9 and 32:9 the main menu's black sides beside its background movie are filled with a dark shade like the movie's edges

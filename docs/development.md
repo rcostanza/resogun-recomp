@@ -32,7 +32,8 @@ Every import Resogun's three modules make is implemented, and only those: a runt
 game does not import is not kept. `python run.py check` lists any that are missing (none today).
 
 The renderer draws at the game's own resolution (`render_resolution=4k`, the default: PS4 Pro mode,
-`sceKernelIsNeoMode` returns 1 and the video out is 3840x2160; or 1080p) and scales the picture to the
+`sceKernelIsNeoMode` returns 1 and the video out is 3840x2160; or 1080p; or, with 720p/480p, at a
+scaled-down scene, below) and scales the picture to the
 window in `post_process.frag`. With `sharpening=1` (the default) that pass draws into an image of the
 window's size and FSR 1 RCAS (`rcas.frag`, `host_passes/rcas_pass.cpp`) sharpens it into the frame.
 The only overlay is the PS4's system UI (save list, text entry, trophy notices), the Display Settings
@@ -128,10 +129,30 @@ the storage buffer's pages saved 10 faults a second, so the downloads stay.
 
 The engine's output size table (1920x1080 on PS4, 3840x2160 on PS4 Pro; eboot 0xa5d120) sets only
 the display buffers and the final pass: patched to 1280x720, the scene's passes still render at
-1920x1080 for the same GPU time, so there is no 720p mode. The scene's sizes are fixed in the
+1920x1080 for the same GPU time. The scene's sizes are fixed in the
 render scripts in the game data: each target is created by name with its size (`mrt_albedo`
 1920x1080, or 1920x2160 checkerboard in PS4 Pro mode; `ssao_*` at half; `menu_overlay` for the pause
 menu). `RESOGUN_VERBOSE=1` lists the ones a wide picture widens.
+
+`render_resolution=720p` and `480p` are not modes the game has; they are made by scaling at the
+same create stub the aspect widening uses (`runtime_game_widen`): both dimensions of the scene
+targets (and of the bloom pyramid, whose padded heights the 16:9 check misses, `bloom_1_2_target`
+960x544) are scaled by scene_height/1080, the size table's display rows are scaled to match, and
+the video out pane is scaled with them (`ScaledWidth` in `resogun_settings.h`, used by
+`emulator_settings.h`). Scaling everything together keeps the engine's own arithmetic consistent
+at the smaller size: passes take their viewports from the targets, the display buffers from the
+table, and the ship-preview atlas layout from the target height (at 720p the host remap is not
+needed and does not trigger). The main menu's cards, the shadow maps and `hud_display` keep their
+sizes. It combines with a wider picture: the width is widened first, then scaled.
+
+GPU busy time (`RESOGUN_GPU_PROFILE=1`, the labels excluding "(between submissions: GPU idle)",
+main menu on an RTX 5070 Ti) measured 1.03 ms/frame at 1080p, 0.74 at 720p and 0.57 at 480p, the
+same in the first level; CPU time is unchanged (the draw count is, and with it the recorder and
+draw preparation: `Frame stats` shows the same draws/frame and FPS at a 180 cap on that card).
+So 720p/480p raise the frame rate only where the GPU is the limit -- weaker GPUs, heavy combat,
+where the readback downloads documented below also wait less for the queue to drain -- and cost
+picture sharpness everywhere. At 480p the bloom pyramid must scale too, or `bloom_1_2_target`
+(960x544) would exceed the 854x480 scene.
 
 ### Aspect ratios (4:3, 16:10, 21:9, 32:9)
 

@@ -87,15 +87,20 @@ void runtime_game_frame_rate(void) {
     printf("Frame rate: %d FPS (settings.ini frame_rate; engine target %.2f)\n",rate,(double)want);
 }
 
-/* A 4:3, 16:10, 21:9 or 32:9 output (eboot 01.10). The engine sizes its display buffers from a
- * table at 0xa5d120 (1920x1080 on PS4, 3840x2160 on PS4 Pro) and takes its aspect ratio from the
- * video out's size (emulator_settings.h, resogun_width_4k).
+/* A 4:3, 16:10, 21:9 or 32:9 output, or a 720p/480p render resolution (eboot 01.10). The engine
+ * sizes its display buffers from a table at 0xa5d120 (1920x1080 on PS4, 3840x2160 on PS4 Pro)
+ * and takes its aspect ratio from the video out's size (emulator_settings.h, resogun_width_4k).
  * Its render scripts create the scene targets with fixed sizes (mrt_albedo 1920x1080 or 1920x2160
  * checkerboard, SSAO at half, menu_overlay for the pause menu...) through 0x476aa0 (render targets:
  * this, name, format, width, height, options) and 0x478840 and 0x478910 (depth buffers: this,
  * name, width, height, ...); each starts with a jmp to a stub that widens the size before the
  * function's own prologue runs (narrows it, for 4:3 and 16:10). The main menu's panels
  * (menu_slide_*, dummy_depth*) are drawn on 3D cards and keep their size.
+ * With render_resolution=720p or 480p the stub also scales both dimensions of the same targets
+ * by scene_height/1080 (resogun_scene_height), and the size table's display rows and the video
+ * out pane are scaled to match (emulator_settings.h), so the engine's own size arithmetic --
+ * the passes' viewports from the targets, the display buffers from the table -- stays
+ * consistent at the smaller size; patching the table alone left the scene at 1920x1080.
  * The engine's perspective takes a vertical half-angle tan(fov/2)/sqrt(1+aspect) (measured: the
  * main menu's and the gameplay camera's matrices at 16:9, 21:9 and 32:9), so a wider picture would
  * also see less above and below: 10% at 21:9, 28% at 32:9, with the HUD and the menus, drawn
@@ -104,28 +109,52 @@ void runtime_game_frame_rate(void) {
  * cameras (the aspect of the picture) a copy with the smaller of 16:9's vertical and horizontal
  * scales is passed instead, and a fov that gives it, so the picture keeps the PS4's view on one
  * axis and shows more on the other. */
+/* A scene target the stub may resize: a full-frame size (16:9, or 8:9 for the checkerboard
+ * scene), not one of the main menu's 3D cards. */
+static int scene_target(const char *name, uint32_t width, uint32_t height) {
+    if (name && (!strncmp(name,"menu_slide",10) || !strncmp(name,"dummy_depth",11))) return 0;
+    return (uint64_t)width*9==(uint64_t)height*16 || (uint64_t)width*9==(uint64_t)height*8;
+}
+/* The bloom pyramid (bloom_1_2_target 960x544, then halving): its sizes derive from the scene's
+ * (with padded heights, so the ratio check above misses them), and its passes sample by UV, so
+ * scaling them with the scene is safe -- at 480p bloom_1_2 unscaled would exceed the scene. */
+static int bloom_target(const char *name) { return name && !strncmp(name,"bloom_",6); }
+
 uint32_t runtime_game_wide_width(const char *name, uint32_t width, uint32_t height, uint32_t width_4k) {
     if (width_4k==3840 || !width_4k || !height) return width;
-    if (name && (!strncmp(name,"menu_slide",10) || !strncmp(name,"dummy_depth",11))) return width;
-    if ((uint64_t)width*9!=(uint64_t)height*16 && (uint64_t)width*9!=(uint64_t)height*8) return width;
+    if (!scene_target(name,width,height)) return width;
     uint32_t wide=(uint32_t)(((uint64_t)width*width_4k+3839)/3840);
     return wide+(wide&1);
 }
 
 static uint32_t wide_4k;
+static uint32_t scene_height=1080; /* render_resolution=720p/480p: lines of the base scene */
 static int wide_verbose;
 enum { WIDE_TARGET=0, WIDE_DEPTH=1 };
+/* A dimension scaled to the scene height, to the nearest even pixel (854 for 1920 at 480 lines),
+ * as ResogunSettings::ScaledWidth scales the video out pane. */
+static uint32_t scene_scale(uint32_t dim) {
+    if (scene_height==1080 || !dim) return dim;
+    const uint32_t scaled=(uint32_t)(((uint64_t)dim*scene_height+1080)/2160)*2;
+    return scaled ? scaled : 2;
+}
 /* Called by the stubs with the guest's argument registers as pushed: r11 r10 r9 r8 rdi rsi rdx
  * rcx rax. Render targets have their width in ecx and height in r8d, depth buffers in edx, ecx. */
 static ABI void wide_create(uint64_t *regs, uint64_t kind) {
     enum { R8=3, RSI=5, RDX=6, RCX=7 };
     const char *name=(const char *)regs[RSI];
     uint64_t *width=&regs[kind==WIDE_TARGET ? RCX : RDX];
-    const uint32_t height=(uint32_t)regs[kind==WIDE_TARGET ? R8 : RCX], before=(uint32_t)*width;
-    const uint32_t after=runtime_game_wide_width(name,before,height,wide_4k);
-    if (after==before) return;
+    uint64_t *height_reg=&regs[kind==WIDE_TARGET ? R8 : RCX];
+    const uint32_t height=(uint32_t)*height_reg, before=(uint32_t)*width;
+    uint32_t after=runtime_game_wide_width(name,before,height,wide_4k), after_height=height;
+    if (scene_height!=1080 && (scene_target(name,before,height) || bloom_target(name))) {
+        after=scene_scale(after);
+        after_height=scene_scale(height);
+    }
+    if (after==before && after_height==height) return;
+    if (wide_verbose) printf("Wide: %s %ux%u -> %ux%u\n",name ? name : "?",before,height,after,after_height);
     *width=after;
-    if (wide_verbose) printf("Wide: %s %ux%u -> %ux%u\n",name ? name : "?",before,height,after,height);
+    *height_reg=after_height;
 }
 
 /* Each hooked function starts with this prologue (push rbp; mov rbp,rsp; push r15..rbx; sub
@@ -228,12 +257,21 @@ int runtime_game_widen(unsigned char *image, uint32_t width_4k) {
     if (!stub) return 0;
     wide_4k=width_4k;
     wide_verbose=runtime_verbose();
-    sizes[0]=width_4k/2; sizes[2]=width_4k;
+    scene_height=(uint32_t)resogun_scene_height();
+    if (!scene_height || scene_height>1080) scene_height=1080;
+    /* The display rows at the scene height (the Pro row twice the base row, as the table has
+     * them): at 1080 this is width_4k/2 x1080 and width_4k x2160, as before. */
+    sizes[0]=scene_scale(width_4k/2); sizes[1]=scene_height;
+    sizes[2]=sizes[0]*2; sizes[3]=scene_height*2;
     unsigned char *p=wide_hook(image,stub,0x476aa0,WIDE_TARGET);
     p=wide_hook(image,p,0x478840,WIDE_DEPTH);
     p=wide_hook(image,p,0x478910,WIDE_DEPTH);
     wide_camera_hook(image,p);
-    printf("Wide: the game's picture is %ux2160 (%ux1080 in 1080p mode), its scene resized to match\n",width_4k,width_4k/2);
+    if (scene_height!=1080)
+        printf("Wide: the game's picture is %ux%u (%ux%u in 1080p mode), its scene scaled to it\n",
+               sizes[2],sizes[3],sizes[0],sizes[1]);
+    else
+        printf("Wide: the game's picture is %ux2160 (%ux1080 in 1080p mode), its scene resized to match\n",width_4k,width_4k/2);
     return 1;
 }
 

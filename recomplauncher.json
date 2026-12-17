@@ -84,10 +84,12 @@
     },
     {
       "id": "render_resolution", "label": "Render resolution",
-      "help": "4K is the PS4 Pro mode (checkerboard rendered). 1080p is the PS4's own and lighter on the graphics card.",
+      "help": "4K is the PS4 Pro mode (checkerboard rendered). 1080p is the PS4's own; 720p and 480p render the scene smaller and are lighter on the graphics card.",
       "choices": [
         { "label": "4K", "set": { "render_resolution": "4k" } },
-        { "label": "1080p", "set": { "render_resolution": "1080p" } }
+        { "label": "1080p", "set": { "render_resolution": "1080p" } },
+        { "label": "720p", "set": { "render_resolution": "720p" } },
+        { "label": "480p", "set": { "render_resolution": "480p" } }
       ],
       "defaults": { "render_resolution": "4k" }
     },
