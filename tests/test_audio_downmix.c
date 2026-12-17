@@ -117,6 +117,7 @@ static void test_shape_buffer(void) {
     p=make_port(8,1,0,OUT_STEREO,1);
     shape_buffer(&p,(const float[8]){0.8f,0.8f,0.8f,0,0,0,0,0},out);
     assert(out[0]>0.9f && out[0]<1.0f && out[0]==out[1]);
+    assert(p.limited_samples==2 && !p.clipped_samples); /* both ears bent by the limiter */
 
     /* Per-channel volumes scale each channel. */
     p=make_port(2,1,0,2,1);
@@ -125,6 +126,10 @@ static void test_shape_buffer(void) {
     /* A port that is passed on as it is stays bit-exact, even near full scale. */
     p=make_port(2,1,0,2,1);
     shape_buffer(&p,(const float[2]){0.95f,-1.0f},out); assert(out[0]==0.95f && out[1]==-1.0f);
+    assert(!p.clipped_samples && !p.limited_samples);
+    /* Over full scale it still passes exact, but the exit report counts it: the device clips it hard. */
+    shape_buffer(&p,(const float[2]){1.2f,-1.05f},out); assert(out[0]==1.2f && out[1]==-1.05f);
+    assert(p.clipped_samples==2 && !p.limited_samples);
 
     /* s16: exact at unity. */
     int16_t in16[2]={16384,-32768}, out16[2];
@@ -228,6 +233,30 @@ static void test_pad_speaker(void) {
     assert(near(out[0],0.5f*PAD_SPEAKER_GAIN));
 }
 
+/* A pad port routed to a controller closes its stream after a second of silence
+   (the opened idle stream starves the main mix under load) and reopens on the
+   next sound. White-box: on the dummy driver the stub reports no controller, so
+   on_pad is set by hand after open, and the reopen falls back to the main output. */
+static void test_pad_stream_close(void) {
+    int32_t handle=audio_open(0,4,0,256,48000,3); /* pad port, mono float */
+    assert(handle>0);
+    const int id=handle&0xff;
+    assert(ports[id].stream);
+    ports[id].on_pad=1;
+    static float silence[256];
+    for (int i=0;i<200 && !ports[id].stream_closed;++i) assert(audio_output(handle,silence)==256);
+    assert(ports[id].stream_closed && !ports[id].stream && ports[id].silent_frames>=48000);
+    static float loud[256];
+    for (int i=0;i<256;++i) loud[i]=0.5f;
+    assert(audio_output(handle,loud)==256);
+    assert(!ports[id].stream_closed && ports[id].stream && !ports[id].silent_frames);
+    assert(audio_close(handle)==0);
+    /* test_end_to_end left RESOGUN_AUDIO_DUMP set: remove this port's dump file. */
+    char path[4096];
+    snprintf(path,sizeof(path),"resogun_audio_test_dump.port%d.%dch.%s",id,ports[id].out_channels,ports[id].is_float ? "f32" : "s16");
+    remove(path);
+}
+
 int main(void) {
     test_layout_choice();
     test_pad_speaker();
@@ -236,6 +265,7 @@ int main(void) {
     test_shape_buffer();
     test_peaks();
     test_end_to_end();
+    test_pad_stream_close();
     puts("audio downmix ok");
     return 0;
 }

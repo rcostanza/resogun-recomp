@@ -3,8 +3,9 @@
  * thread reads fixed slots out of its mixer's ring, and returning in bursts
  * (whenever the device pulls a quantum) lets it overtake the mixer and play
  * stale halves - a click every period. The lowest SDL queue level of
- * each window is steered to two buffers (silence prefill on underrun, ±3%
- * cadence corrections), which also absorbs device clock drift. Without an audio device (headless runs, RESOGUN_AUDIO=none)
+ * each window is steered to ~21 ms of audio (±3% cadence corrections, faster
+ * when the queue is nearly empty), which also absorbs device clock drift and
+ * the device's own drain quantum. Without an audio device (headless runs, RESOGUN_AUDIO=none)
  * ports only follow the clock. */
 #define _GNU_SOURCE
 #include "runtime.h"
@@ -38,12 +39,15 @@ typedef struct {
     int used, type, channels, is_float, frames, sample_bytes, std_layout;
     int out_channels; /* what is sent to the device: `channels`, or 2 / 6 for a 7.1 port folded down */
     uint64_t data_buffers, audible_buffers, silent_calls; float session_peak; /* exit report */
+    uint64_t clipped_samples, limited_samples; /* exit report: over-full-scale pass-throughs, limiter bends */
     int state_logged;
     int32_t volume[8];
     int32_t mix_level; /* pad speaker ports: sceAudioOutSetMixLevelPadSpk, VOLUME_0DB by default */
     SDL_AudioStream *stream;
     SDL_AudioDeviceID device;       /* the stream's device: SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK or a controller's */
     int on_pad;                     /* pad speaker port playing on the controller */
+    int stream_closed;              /* on_pad stream closed after 1 s of silence (see output_port) */
+    uint64_t silent_frames;         /* on_pad: consecutive silent frames fed */
     uint64_t next_route_ns;         /* pad speaker ports: next look for a controller (route_pad_port) */
     uint64_t next_deadline_ns; /* next return of sceAudioOutOutput */
     int64_t adjust_ns; int window_min, window_count; /* queue level control */
@@ -51,7 +55,7 @@ typedef struct {
     pthread_mutex_t lock;
     FILE *dump;                     /* RESOGUN_AUDIO_DUMP: raw converted PCM per port */
     int stats;
-    uint64_t stat_start_ns, stat_last_ns, stat_max_gap_ns; /* RESOGUN_AUDIO_STATS */
+    uint64_t stat_start_ns, stat_last_ns, stat_max_gap_ns, stat_max_put_ns; /* RESOGUN_AUDIO_STATS */
     unsigned stat_starved, stat_buffers; int stat_min_queued;
 } Port;
 typedef struct { uint16_t output; uint8_t channel, reserved; int16_t volume; uint16_t reroute; uint64_t flag, reserved64[2]; } PortState;
@@ -152,7 +156,7 @@ static void store_sample(void *data, size_t index, float v, int is_float) {
 }
 /* For the exit report (runtime_audio_report): the buffers above -60 dBFS and the loudest sample
    of the session, which show in the log whether the game sent sound at all. */
-static void track_peaks(Port *p, const void *data) {
+static float track_peaks(Port *p, const void *data) {
     float loudest=0;
     for (size_t i=0;i<(size_t)p->frames*(size_t)p->channels;++i) {
         float v=load_sample(data,i,p->is_float);
@@ -162,6 +166,7 @@ static void track_peaks(Port *p, const void *data) {
     if (loudest>0.001f) ++p->audible_buffers;
     if (loudest>p->session_peak) p->session_peak=loudest;
     ++p->data_buffers;
+    return loudest;
 }
 
 /* One period of the game's samples to what the device stream takes: the port's per-channel
@@ -169,7 +174,7 @@ static void track_peaks(Port *p, const void *data) {
    that is fewer. Folded mixes go through the soft limiter; a port passed on as it is is only
    scaled by its own volumes. `out` holds
    frames * out_channels samples of the port's format. */
-static void shape_buffer(const Port *p, const void *data, void *out) {
+static void shape_buffer(Port *p, const void *data, void *out) {
     static const int remap[8]={0,1,2,3,6,7,4,5};
     float gain[8];
     /* Pad speaker ports (type 4) are mastered for the DualShock 4's speaker: PAD_SPEAKER_GAIN. */
@@ -196,7 +201,15 @@ static void shape_buffer(const Port *p, const void *data, void *out) {
         }
         const float *src=s;
         if (fold) { fold_frame(s,o,p->out_channels); src=o; }
-        for (int c=0;c<n;++c) store_sample(out,f*(size_t)n+(size_t)c,fold ? soft_limit(src[c]) : src[c],p->is_float);
+        for (int c=0;c<n;++c) {
+            float v=fold ? soft_limit(src[c]) : src[c];
+            /* Exit-report counters: a pass-through over full scale clips hard in the
+               device, a bent folded sample is waveshaper distortion; both land at
+               the same loud hits every loop. */
+            if (fold) { if (src[c]>0.8f || src[c]<-0.8f) ++p->limited_samples; }
+            else if (v>1.0f || v<-1.0f) ++p->clipped_samples;
+            store_sample(out,f*(size_t)n+(size_t)c,v,p->is_float);
+        }
     }
 }
 static Port *port_of(int32_t handle, int32_t *error) {
@@ -282,11 +295,22 @@ static SDL_AudioDeviceID pad_device(int kind) {
 /* Pad speaker ports (sceAudioOutOpen type 4, the PS4's SCE_AUDIO_OUT_PORT_TYPE_PADSPK): plays them
    on the controller when it is there, as the PS4 and PS5 do, and on the main output otherwise.
    Looked at on open and once a second (a controller plugged in or pulled out mid-game moves the
-   port); caller holds p->lock. */
+   port); caller holds p->lock. RESOGUN_PAD_SPEAKER=main keeps them on the main output (diagnostic
+   for interference from a wired controller's own audio device). */
+static int pad_speaker_forced_main(void) {
+    static int forced=-1;
+    if (forced<0) {
+        const char *mode=getenv("RESOGUN_PAD_SPEAKER");
+        forced=mode && !strcmp(mode,"main");
+        if (forced) printf("Runtime: pad speaker ports on the main output (RESOGUN_PAD_SPEAKER=main)\n");
+    }
+    return forced;
+}
 static void route_pad_port(Port *p, int id) {
     const uint64_t now=now_ns();
-    if (p->type!=4 || !sdl_audio() || now<p->next_route_ns) return;
+    if (p->type!=4 || !sdl_audio() || pad_speaker_forced_main() || now<p->next_route_ns) return;
     p->next_route_ns=now+1000000000u;
+    if (p->stream_closed) return; /* idle-closed for silence: output_port reopens on sound */
     const SDL_AudioDeviceID pad=pad_device(runtime_pad_speaker());
     const SDL_AudioDeviceID target=pad ? pad : SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
     if (p->stream && p->device==target) return;
@@ -301,10 +325,23 @@ static void route_pad_port(Port *p, int id) {
     }
     if (p->stream) SDL_DestroyAudioStream(p->stream);
     p->stream=stream; p->device=target; p->out_channels=channels; p->on_pad=pad!=0;
-    p->next_deadline_ns=0; p->window_count=0; p->adjust_ns=0;
+    p->next_deadline_ns=0; p->window_count=0; p->adjust_ns=0; p->stream_closed=0; p->silent_frames=0;
     SDL_ResumeAudioStreamDevice(stream);
     runtime_pad_speaker_route(p->on_pad);
     printf("Runtime: pad speaker port %d plays on %s\n",id,pad ? SDL_GetAudioDeviceName(pad) : "the main output");
+}
+/* Reopens a pad port's controller stream that output_port closed for silence, on the
+   next sound. With no controller device any more, route_pad_port takes the port back
+   to the main output instead. Caller holds p->lock. */
+static void reopen_pad_stream(Port *p) {
+    const SDL_AudioDeviceID pad=pad_device(runtime_pad_speaker());
+    if (!pad) { p->stream_closed=0; p->next_route_ns=0; route_pad_port(p,(int)(p-ports)); return; }
+    SDL_AudioSpec spec={p->is_float ? SDL_AUDIO_F32 : SDL_AUDIO_S16, p->out_channels, 48000};
+    SDL_AudioStream *stream=OPEN_AUDIO_STREAM(pad,&spec,NULL,NULL);
+    if (!stream) return; /* stay closed: the next sound retries */
+    p->stream=stream; p->stream_closed=0; p->next_deadline_ns=0; p->window_count=0; p->adjust_ns=0;
+    SDL_ResumeAudioStreamDevice(stream);
+    runtime_pad_speaker_route(1);
 }
 
 static ABI int32_t audio_open(int32_t user, int32_t type, int32_t index, uint32_t length, uint32_t freq, uint32_t param) {
@@ -393,7 +430,7 @@ static int32_t output_port(int32_t handle, const void *data, int pace, uint64_t 
         /* Port volumes, PS4 8ch to SDL 7.1 order, folded to the device's layout. */
         unsigned char converted[2048*8*4];
         shape_buffer(p,data,converted);
-        track_peaks(p,data);
+        float loudest=track_peaks(p,data);
         if (p->dump) fwrite(converted,1,bytes,p->dump);
         if (p->stats) {
             uint64_t now=now_ns();
@@ -406,10 +443,10 @@ static int32_t output_port(int32_t handle, const void *data, int pace, uint64_t 
                 if (queued==0) ++p->stat_starved;
             }
             if (now-p->stat_start_ns>=5000000000u) {
-                printf("Audio stats port %d: %u buffers/5s (expected %u), max gap %.2f ms, min queued %d bytes, starved %u\n",
+                printf("Audio stats port %d: %u buffers/5s (expected %u), max gap %.2f ms, max put %.2f ms, min queued %d bytes, starved %u\n",
                        (int)(p-ports),p->stat_buffers,(unsigned)(5u*48000u/(unsigned)p->frames),p->stat_max_gap_ns/1e6,
-                       p->stat_min_queued,p->stat_starved);
-                p->stat_start_ns=now; p->stat_max_gap_ns=0; p->stat_starved=0; p->stat_buffers=0; p->stat_min_queued=1<<30;
+                       p->stat_max_put_ns/1e6,p->stat_min_queued,p->stat_starved);
+                p->stat_start_ns=now; p->stat_max_gap_ns=0; p->stat_max_put_ns=0; p->stat_starved=0; p->stat_buffers=0; p->stat_min_queued=1<<30;
             }
         }
         if (pace) {
@@ -418,22 +455,51 @@ static int32_t output_port(int32_t handle, const void *data, int pace, uint64_t 
             else *wake=p->next_deadline_ns;
             p->next_deadline_ns+=period;
         }
+        /* A pad port on a controller: close its stream (and hand the controller its
+           jack back) after a second of silence, reopen on the next sound. An opened
+           idle stream on a wired DualSense - its device thread, USB audio and speaker
+           path - starves the main mix on loaded systems (menu music crackle with a
+           wired DualSense although the pad port itself is silent there); merely
+           pausing the stream left the endpoint initialized and did not help. */
+        if (p->on_pad) {
+            if (loudest<=0.001f) {
+                p->silent_frames+=(uint64_t)p->frames;
+                if (p->stream && p->silent_frames>=48000) {
+                    SDL_DestroyAudioStream(p->stream);
+                    p->stream=NULL; p->stream_closed=1;
+                    runtime_pad_speaker_route(0);
+                }
+            } else {
+                p->silent_frames=0;
+                if (p->stream_closed) reopen_pad_stream(p);
+            }
+        }
         if (p->stream) {
             /* The device drains the queue in quanta (21 ms on PipeWire), so the level
-               is a sawtooth: its minimum over ~32 buffers is what gets controlled. */
-            int low=2*(int)bytes, queued=SDL_GetAudioStreamQueued(p->stream);
-            if (queued<(int)bytes) {
-                static const unsigned char silence[2048*8*4];
-                SDL_PutAudioStreamData(p->stream,silence,low-queued<(int)bytes ? low-queued : (int)bytes);
-                queued=low;
-            }
+               is a sawtooth: its minimum over ~32 buffers is what gets controlled.
+               The low mark is ~21 ms of audio (at least one buffer), so the sawtooth
+               bottom stays off empty except after a real stall. No silence is queued
+               on a low level: the device still holds audio then, and a spliced silence
+               buffer is itself the click; at a truly empty queue the device thread
+               substitutes quiet, and this buffer is the soonest recovery. */
+            int low=(int)((uint64_t)bytes*1024u/(uint64_t)p->frames);
+            if (low<(int)bytes) low=(int)bytes;
+            int queued=SDL_GetAudioStreamQueued(p->stream);
             if (!p->window_count || queued<p->window_min) p->window_min=queued;
             if (++p->window_count==32) {
-                p->adjust_ns=p->window_min>low+2*(int)bytes ? (int64_t)(period/32) : p->window_min<low ? -(int64_t)(period/32) : 0;
+                /* A buffer a window of cadence (~3%) normally; ~12% when nearly empty,
+                   which refills a buffer a window without overshooting the deadband. */
+                int64_t step=(int64_t)(p->window_min<(int)bytes ? period/8 : period/32);
+                p->adjust_ns=p->window_min>low+2*(int)bytes ? step : p->window_min<low ? -step : 0;
                 p->window_count=0;
             }
-            p->next_deadline_ns+=(uint64_t)p->adjust_ns;
-            SDL_PutAudioStreamData(p->stream,converted,(int)bytes);
+            if (pace) p->next_deadline_ns+=(uint64_t)p->adjust_ns;
+            if (p->stats) {
+                uint64_t put_start=now_ns();
+                SDL_PutAudioStreamData(p->stream,converted,(int)bytes);
+                uint64_t put_took=now_ns()-put_start;
+                if (put_took>p->stat_max_put_ns) p->stat_max_put_ns=put_took;
+            } else SDL_PutAudioStreamData(p->stream,converted,(int)bytes);
         }
         ++buffers_out;
     }
@@ -510,7 +576,9 @@ uintptr_t runtime_audio_resolve(const char *name) { return RUNTIME_LOOKUP(export
 void runtime_audio_report(void) {
     printf("Runtime: audio ports opened=%zu, buffers output=%zu\n",ports_opened,buffers_out);
     for (int i=0;i<PORTS;++i) if (ports[i].data_buffers || ports[i].silent_calls)
-        printf("Runtime:   port %d (type %d, %d ch): %llu buffers, %llu audible (above -60 dBFS), %llu without data, peak %.3f\n",
+        printf("Runtime:   port %d (type %d, %d ch): %llu buffers, %llu audible (above -60 dBFS), %llu without data, peak %.3f, %llu over-full-scale%s, %llu limited%s\n",
                i,ports[i].type,ports[i].channels,(unsigned long long)ports[i].data_buffers,
-               (unsigned long long)ports[i].audible_buffers,(unsigned long long)ports[i].silent_calls,(double)ports[i].session_peak);
+               (unsigned long long)ports[i].audible_buffers,(unsigned long long)ports[i].silent_calls,(double)ports[i].session_peak,
+               (unsigned long long)ports[i].clipped_samples,ports[i].clipped_samples ? " (hard-clips at the device)" : "",
+               (unsigned long long)ports[i].limited_samples,ports[i].limited_samples ? " (fold limiter bending)" : "");
 }
