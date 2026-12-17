@@ -8,7 +8,7 @@ text as a break.
 ## v0.17
 
 - Added 480p and 720p rendering resolution options. These will reduce GPU usage, useful for lower spec devices
-- Fixed crackling in the main menu music with a DualSense connected over USB: the controller speaker's idle audio stream no longer stays open while it is silent
+- Fixed audio crackling in the main menu with a DualSense connected over USB (#23)
 
 ## v0.16
 
