@@ -91,10 +91,15 @@ private:
 
     std::shared_mutex m_source_mutex{};
     bool m_title_movie = false; // resogun: this player shows the title screen (skip_intro)
+    bool m_menu_movie = false;  // resogun: this player shows the main menu (video/menu.mp4)
     std::mutex m_state_machine_mutex{};
     std::mutex m_event_handler_mutex{};
     Kernel::Thread m_controller_thread{};
     AvPlayerQueue<AvPlayerEvent> m_event_queue{};
 };
+
+// resogun: while a player's source is video/menu.mp4 (the main menu's background movie): the
+// presenter fills the black sides beside it on a wider-than-16:9 picture (post_process.frag).
+bool MenuMoviePlaying();
 
 } // namespace Libraries::AvPlayer

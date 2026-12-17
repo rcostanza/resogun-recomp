@@ -14,6 +14,8 @@ layout (binding = 0) uniform sampler2D texSampler;
 
 layout (push_constant) uniform settings {
     float sharpness; ///< 0 none to 1 the most: FSR's exp2(-attenuation in stops)
+    float menu_left; // resogun: main menu movie's left edge on a wider picture, 0 = off
+    float menu_shade[6]; // resogun: its edge shade per side (left rgb, right rgb), encoded
 } rcas;
 
 // FSR_RCAS_LIMIT: the most negative lobe, kept away from -0.25 where the filter would divide by 0.
@@ -43,4 +45,15 @@ void main() {
     const vec3 lobe3 = max(-hit_min, hit_max);
     const float lobe = max(-limit, min(max(lobe3.r, max(lobe3.g, lobe3.b)), 0.0)) * rcas.sharpness;
     color = vec4((lobe * (b + d + f + h) + e.rgb) / (4.0 * lobe + 1.0), e.a);
+    // resogun: the main menu's background movie gets the sides beside it filled with its edge
+    // shade in post_process.frag, but sharpening the seam there pulls the video's brightness
+    // back across it. Redraw the sides over the sharpened picture with the same shade (sampled
+    // from presented frames by the presenter; see post_process.frag), so they stay above the video.
+    if (rcas.menu_left > 0.0) {
+        const float right = 1.0 - rcas.menu_left;
+        if (uv.x < rcas.menu_left || uv.x > right) {
+            const int side = uv.x < rcas.menu_left ? 0 : 3;
+            color.rgb = vec3(rcas.menu_shade[side], rcas.menu_shade[side + 1], rcas.menu_shade[side + 2]);
+        }
+    }
 }

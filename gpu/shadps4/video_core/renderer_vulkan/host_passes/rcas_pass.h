@@ -3,6 +3,7 @@
 // draws into an output-sized image this pass owns, and RCAS draws that into the frame.
 #pragma once
 
+#include <array>
 #include <memory>
 
 #include "common/types.h"
@@ -34,7 +35,10 @@ public:
 
     /// Sharpens Input() (in General, as the post process pass leaves it) into `output`, which is
     /// in ColorAttachmentOptimal and is left in General with its writes visible to fragment reads.
-    void Render(vk::CommandBuffer cmdbuf, Frame& output, float sharpness);
+    /// `menu_left` and `menu_shade` are the post process pass's main-menu side fill (0 = off):
+    /// drawn over the sharpened picture so the video does not leak back into the sides (rcas.frag).
+    void Render(vk::CommandBuffer cmdbuf, Frame& output, float sharpness, float menu_left,
+                const std::array<float, 6>& menu_shade);
 
 private:
     vk::Device device{};

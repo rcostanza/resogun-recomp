@@ -174,8 +174,13 @@ things make the engine use it:
 
 The main menu's backdrop only covers the middle 16:9, so the menus show dark sides (dark bands
 above and below at 4:3), and the pause menu darkens only the middle 16:9; the HUD stays within
-16:9's frame too. The shape is set for the run: a changed aspect ratio shows "(after restart)" on
-the Display Settings page.
+16:9's frame too. The one exception: while the menu's background movie plays (`MenuMoviePlaying`
+in `avplayer_state.cpp`), the post-process pass fills the sides beside it on a wider picture,
+over the video, with the shade of the movie's edge column on that side, the median over its
+height sampled from each presented frame (`Presenter::SampleMenuShade`; computing it per pixel
+in the passes cost the menu its frame rate) and redrawn after sharpening in `rcas.frag`, whose
+seam sharpening would otherwise pull the video back across; the gameplay picture is untouched. The shape is set for the run: a changed
+aspect ratio shows "(after restart)" on the Display Settings page.
 
 ## Starting, the title screen and leaving
 

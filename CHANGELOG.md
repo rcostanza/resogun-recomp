@@ -9,6 +9,7 @@ text as a break.
 
 - Cheats added by popular demand. Press L3+R3 to enter the cheats menu
 - Fixed 21:9 and 32:9 crashing when loading a level with render_resolution=1080p
+- On 21:9 and 32:9 the main menu's black sides beside its background movie are filled with a dark shade like the movie's edges
 
 ## v0.14
 

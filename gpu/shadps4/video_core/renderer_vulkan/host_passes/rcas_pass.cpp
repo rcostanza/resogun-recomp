@@ -35,8 +35,8 @@ RcasPass::~RcasPass() {
     }
 }
 
-// A full-screen triangle sampling binding 0, with a float of push constants, as the post process
-// pass's pipeline.
+// A full-screen triangle sampling binding 0, with the sharpness float and the post process
+// pass's menu_left and menu_shade of push constants, as the post process pass's pipeline.
 void RcasPass::Create(vk::Device device_, VmaAllocator allocator_, vk::Format surface_format) {
     device = device_;
     allocator = allocator_;
@@ -54,7 +54,7 @@ void RcasPass::Create(vk::Device device_, VmaAllocator allocator_, vk::Format su
     const vk::PushConstantRange push_constants{
         .stageFlags = vk::ShaderStageFlagBits::eFragment,
         .offset = 0,
-        .size = sizeof(float),
+        .size = 8 * sizeof(float),
     };
     pipeline_layout = Check<"create rcas pipeline layout">(device.createPipelineLayoutUnique({
         .setLayoutCount = 1U,
@@ -185,7 +185,8 @@ Frame& RcasPass::Input(vk::CommandBuffer cmdbuf, Scheduler& scheduler, const Fra
     return *input;
 }
 
-void RcasPass::Render(vk::CommandBuffer cmdbuf, Frame& output, float sharpness) {
+void RcasPass::Render(vk::CommandBuffer cmdbuf, Frame& output, float sharpness, float menu_left,
+                      const std::array<float, 6>& menu_shade) {
     if (EmulatorSettings.IsVkHostMarkersEnabled()) {
         cmdbuf.beginDebugUtilsLabelEXT(vk::DebugUtilsLabelEXT{.pLabelName = "Host/RCAS"});
     }
@@ -214,8 +215,13 @@ void RcasPass::Render(vk::CommandBuffer cmdbuf, Frame& output, float sharpness) 
                                        .maxDepth = 1.0f});
     cmdbuf.setScissor(0, vk::Rect2D{.extent = extent});
     cmdbuf.pushDescriptorSetKHR(vk::PipelineBindPoint::eGraphics, *pipeline_layout, 0, set_write);
-    cmdbuf.pushConstants(*pipeline_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(float),
-                         &sharpness);
+    const struct {
+        float sharpness;
+        float menu_left;
+        std::array<float, 6> menu_shade;
+    } settings{sharpness, menu_left, menu_shade};
+    cmdbuf.pushConstants(*pipeline_layout, vk::ShaderStageFlagBits::eFragment, 0, sizeof(settings),
+                         &settings);
     cmdbuf.beginRendering(vk::RenderingInfo{
         .renderArea = {.extent = extent},
         .layerCount = 1,

@@ -8,6 +8,7 @@
 #include "common/singleton.h"
 #include "core/debug_state.h"
 #include "core/emulator_settings.h"
+#include "core/libraries/avplayer/avplayer_state.h" // resogun: MenuMoviePlaying
 #include "sdl_window.h"
 #include "video_core/buffer_cache/buffer.h"
 #include "video_core/renderdoc.h"
@@ -203,6 +204,44 @@ bool ScreenshotToRgba8(const u8* src, u32 width, u32 height, vk::Format format, 
     }
 }
 
+// resogun: one texel of a presented frame as encoded rgb in 0..1 (the encodings
+// ScreenshotToRgba8 handles, without its conversion to display-referred values: the menu
+// side shades are handed to the passes in the frame's own encoding). False in other formats.
+bool MenuShadeTexel(const u8* p, vk::Format format, std::array<float, 3>& rgb) {
+    switch (format) {
+    case vk::Format::eR8G8B8A8Unorm:
+    case vk::Format::eR8G8B8A8Srgb:
+        rgb = {p[0] / 255.0f, p[1] / 255.0f, p[2] / 255.0f};
+        return true;
+    case vk::Format::eB8G8R8A8Unorm:
+    case vk::Format::eB8G8R8A8Srgb:
+        rgb = {p[2] / 255.0f, p[1] / 255.0f, p[0] / 255.0f};
+        return true;
+    case vk::Format::eA2B10G10R10UnormPack32: {
+        u32 packed;
+        std::memcpy(&packed, p, 4);
+        rgb = {(packed & 0x3FF) / 1023.0f, ((packed >> 10) & 0x3FF) / 1023.0f,
+               ((packed >> 20) & 0x3FF) / 1023.0f};
+        return true;
+    }
+    default:
+        return false;
+    }
+}
+
+float EncodedMedian(std::vector<float>& values) {
+    if (values.empty()) {
+        return 0.0f;
+    }
+    const size_t mid = values.size() / 2;
+    std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(mid), values.end());
+    const float hi = values[mid];
+    if (values.size() % 2) {
+        return hi;
+    }
+    return 0.5f * (*std::max_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(mid)) + hi);
+}
+
 std::filesystem::path ScreenshotPath() {
     const auto& dir = Common::FS::GetUserPath(Common::FS::PathType::ScreenshotsDir);
     std::error_code ec;
@@ -348,6 +387,134 @@ void SampleForSplash(const Instance& instance, Scheduler& scheduler, vk::Command
 }
 
 } // namespace
+
+// resogun: while the main menu's movie plays on a wider-than-16:9 picture, read back the two
+// columns just inside the movie's edges in `frame` (layout TransferSrcOptimal, where Present
+// has it for its blit) and keep their per-channel medians as the side shades the post process
+// and RCAS passes fill the sides with (PrepareFrame). The medians are of the whole column, so
+// a bright particle crossing an edge does not pull the shade up; sampling them here, once a
+// frame, keeps the passes themselves to a bounds check per pixel. One sample in flight at a
+// time: while one is, the previous shades stand (they trail the movie by a frame or two,
+// which a fade or a crossing particle does not show).
+void Presenter::SampleMenuShade(vk::CommandBuffer cmdbuf, const Frame& frame) {
+    const auto state = menu_shade_state;
+    if (state->pending.exchange(true, std::memory_order_relaxed)) {
+        return;
+    }
+    const auto done = [state] { state->pending.store(false, std::memory_order_relaxed); };
+    std::array<float, 3> rgb;
+    const u8 black[4] = {};
+    const float aspect = frame.height ? static_cast<float>(frame.width) / static_cast<float>(frame.height) : 0.0f;
+    if (!Libraries::AvPlayer::MenuMoviePlaying() || aspect <= 16.0f / 9.0f ||
+        !MenuShadeTexel(black, frame.format, rgb)) {
+        done();
+        return;
+    }
+    const float menu_left = 0.5f - 0.9f / aspect;
+    const int x_left = std::clamp(int(menu_left * float(frame.width)) + 2, 0, int(frame.width) - 1);
+    const int x_right =
+        std::clamp(int((1.0f - menu_left) * float(frame.width)) - 3, 0, int(frame.width) - 1);
+    // A fresh buffer for this sample, destroyed by the deferred read below (as SampleForSplash
+    // does): the read runs on the scheduler's pending-ops thread, which outlives any buffer
+    // the presenter itself would destroy at shutdown.
+    const VkBufferCreateInfo buffer_ci{.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+                                       .size = VkDeviceSize(2 * u64(frame.height) * 4),
+                                       .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+    const VmaAllocationCreateInfo alloc_ci{
+        .flags = VMA_ALLOCATION_CREATE_MAPPED_BIT | VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT,
+        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST};
+    VkBuffer buffer{};
+    VmaAllocation allocation{};
+    VmaAllocationInfo info{};
+    if (vmaCreateBuffer(instance.GetAllocator(), &buffer_ci, &alloc_ci, &buffer, &allocation,
+                        &info) != VK_SUCCESS) {
+        done();
+        return;
+    }
+    const std::array copies{
+        vk::BufferImageCopy{
+            .bufferOffset = 0,
+            .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+            .imageOffset = {x_left, 0, 0},
+            .imageExtent = {1, frame.height, 1},
+        },
+        vk::BufferImageCopy{
+            .bufferOffset = VkDeviceSize(frame.height) * 4,
+            .imageSubresource = {vk::ImageAspectFlagBits::eColor, 0, 0, 1},
+            .imageOffset = {x_right, 0, 0},
+            .imageExtent = {1, frame.height, 1},
+        },
+    };
+    cmdbuf.copyImageToBuffer(frame.image, vk::ImageLayout::eTransferSrcOptimal, buffer,
+                             u32(copies.size()), copies.data());
+    const vk::MemoryBarrier to_host{
+        .srcAccessMask = vk::AccessFlagBits::eTransferWrite,
+        .dstAccessMask = vk::AccessFlagBits::eHostRead,
+    };
+    cmdbuf.pipelineBarrier(vk::PipelineStageFlagBits::eTransfer, vk::PipelineStageFlagBits::eHost,
+                           vk::DependencyFlags{}, to_host, {}, {});
+    // The read is queued by FinishMenuShadeSample once this submission is flushed: queued
+    // now, its tick (the previous submission's) is already past, and it could destroy the
+    // buffer before the copy above has even been submitted.
+    menu_shade_buffer = buffer;
+    menu_shade_allocation = allocation;
+    menu_shade_mapped = info.pMappedData;
+    menu_shade_height = frame.height;
+    menu_shade_format = frame.format;
+    menu_shade_recorded = true;
+}
+
+// resogun: queues the deferred read of the copy SampleMenuShade recorded (see there).
+void Presenter::FinishMenuShadeSample(Scheduler& scheduler) {
+    if (!menu_shade_recorded) {
+        return;
+    }
+    menu_shade_recorded = false;
+    const auto state = menu_shade_state;
+    scheduler.DeferPriorityOperation([state, allocator = instance.GetAllocator(),
+                                      buffer = menu_shade_buffer, allocation = menu_shade_allocation,
+                                      mapped = menu_shade_mapped, height = menu_shade_height,
+                                      format = menu_shade_format] {
+        vmaInvalidateAllocation(allocator, allocation, 0, VK_WHOLE_SIZE);
+        const auto* pixels = static_cast<const u8*>(mapped);
+        std::array<std::array<float, 3>, 2> shade{};
+        for (u32 column = 0; column < 2; ++column) {
+            std::array<std::vector<float>, 3> channels;
+            for (u32 row = 0; row < height; ++row) {
+                std::array<float, 3> texel{};
+                if (MenuShadeTexel(pixels + (size_t(column) * height + row) * 4, format, texel)) {
+                    for (int c = 0; c < 3; ++c) {
+                        channels[c].push_back(texel[c]);
+                    }
+                }
+            }
+            for (int c = 0; c < 3; ++c) {
+                shade[column][c] = EncodedMedian(channels[c]);
+            }
+        }
+        vmaDestroyBuffer(allocator, buffer, allocation);
+        {
+            std::lock_guard lock(state->mutex);
+            // An all-zero read means the copy had not run when read: keep the previous
+            // shades rather than flash black sides.
+            bool sampled = false, kept = false;
+            for (const auto& side : shade) {
+                for (const float v : side) {
+                    sampled |= v != 0.0f;
+                }
+            }
+            for (const auto& side : state->shade) {
+                for (const float v : side) {
+                    kept |= v != 0.0f;
+                }
+            }
+            if (sampled || !kept) {
+                state->shade = shade;
+            }
+        }
+        state->pending.store(false, std::memory_order_relaxed);
+    });
+}
 
 Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_)
     : window{window_}, liverpool{liverpool_},
@@ -710,12 +877,38 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     // the post process pass still sRGB encoded and has to be decoded there instead.
     pp_settings.srgb_input =
         attribute.attrib.pixel_format == Libraries::VideoOut::PixelFormat::A2R10G10B10Srgb;
+    // resogun: the main menu's background movie (video/menu.mp4, 16:9) is drawn as a quad wider
+    // than 16:9 by 1/80 (its sides at x 0.5 +- 0.9/aspect in the picture; measured at 21:9 and
+    // 32:9), so on a wider picture the sides beside it stay at the clear colour (black). While
+    // the movie plays, the post process pass fills those sides, over the video, with the movie's
+    // edge shade (post_process.frag; rcas.frag redraws them after sharpening, which would pull
+    // the video's brightness back across the seam); gameplay, which fills the whole wider
+    // picture, is left alone.
+    pp_settings.menu_left = 0.0f;
+    if (Libraries::AvPlayer::MenuMoviePlaying()) {
+        const float aspect =
+            static_cast<float>(image_size.width) / static_cast<float>(image_size.height);
+        if (aspect > 16.0f / 9.0f) {
+            pp_settings.menu_left = 0.5f - 0.9f / aspect;
+        }
+    }
+    // resogun: the side shades sampled from presented frames (SampleMenuShade), encoded.
+    {
+        const auto state = menu_shade_state;
+        std::lock_guard lock(state->mutex);
+        for (int c = 0; c < 2; ++c) {
+            for (int i = 0; i < 3; ++i) {
+                pp_settings.menu_shade[c * 3 + i] = state->shade[c][i];
+            }
+        }
+    }
     // resogun: with sharpening on, the post process pass draws into the RCAS pass's image and
     // RCAS draws that into the frame.
     if (ResogunSettings::Get().sharpening.load(std::memory_order_relaxed)) {
         pp_pass.Render(cmdbuf, image_view, image_size, rcas_pass.Input(cmdbuf, draw_scheduler, *frame),
                        pp_settings);
-        rcas_pass.Render(cmdbuf, *frame, HostPasses::RcasPass::DefaultSharpness);
+        rcas_pass.Render(cmdbuf, *frame, HostPasses::RcasPass::DefaultSharpness, pp_settings.menu_left,
+                         pp_settings.menu_shade);
     } else {
         pp_pass.Render(cmdbuf, image_view, image_size, *frame, pp_settings);
     }
@@ -991,6 +1184,11 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
         if (is_game_frame && !is_reusing_frame && ResogunOverlay::SplashWaiting()) {
             SampleForSplash(instance, scheduler, cmdbuf, *frame);
         }
+        // resogun: refresh the main menu movie's side shades from this frame (SampleMenuShade
+        // itself checks the movie is playing on a wider picture).
+        if (is_game_frame && !is_reusing_frame) {
+            SampleMenuShade(cmdbuf, *frame);
+        }
         // resogun: the settings menu / FPS counter over the frame, at display resolution.
         const bool overlay = ResogunOverlay::Visible();
         const std::array post_barriers{
@@ -1050,6 +1248,8 @@ void Presenter::Present(Frame* frame, bool is_reusing_frame, bool is_game_frame)
     info.AddSignal(swapchain.GetPresentReadySemaphore());
     info.AddSignal(frame->present_done);
     scheduler.Flush(info);
+    // resogun: the menu shade sample's copy went with that submission: queue its read now.
+    FinishMenuShadeSample(scheduler);
 
     // Present to swapchain.
     {

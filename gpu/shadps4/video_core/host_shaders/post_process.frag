@@ -12,6 +12,8 @@ layout (push_constant) uniform settings {
     float gamma;
     bool hdr;
     bool srgb_input;
+    float menu_left; // resogun: main menu movie's left edge on a wider picture, 0 = off
+    float menu_shade[6]; // resogun: its edge shade per side (left rgb, right rgb), encoded
 } pp;
 
 const float cutoff = 0.0031308, a = 1.055, b = 0.055, d = 12.92;
@@ -54,6 +56,22 @@ void main() {
         }
     }
     color_linear /= float(taps.x * taps.y);
+    // resogun: on a wider-than-16:9 picture the main menu's background movie (video/menu.mp4,
+    // 16:9) covers only the middle, between x = pp.menu_left and 1 - pp.menu_left (the presenter
+    // sets menu_left while the movie plays); beside it the frame is the clear colour (black),
+    // apart from the movie's own texels leaking past its edge through this pass's filtering.
+    // Draw the sides over that with the movie's edge shade (menu_shade, sampled from presented
+    // frames by the presenter: their edge columns' median, in this frame's encoding).
+    // Nothing else is drawn beside the movie (the menus stay within its bounds), so the whole
+    // side goes.
+    if (pp.menu_left > 0.0) {
+        const float right = 1.0 - pp.menu_left;
+        if (uv.x < pp.menu_left || uv.x > right) {
+            const int side = uv.x < pp.menu_left ? 0 : 3;
+            const vec3 shade = vec3(pp.menu_shade[side], pp.menu_shade[side + 1], pp.menu_shade[side + 2]);
+            color_linear.rgb = pp.hdr ? shade : degamma(shade);
+        }
+    }
     if (pp.hdr) {
         color = color_linear;
     } else {

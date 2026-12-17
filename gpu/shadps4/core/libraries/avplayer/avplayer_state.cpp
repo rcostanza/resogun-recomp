@@ -15,9 +15,8 @@
 // video/title.mp4 (src/runtime_pad.c).
 extern "C" void runtime_pad_title_movie(int playing);
 
-// "title.mp4" as the whole path or its last component, in any case.
-static bool IsTitleMovie(std::string_view path) {
-    constexpr std::string_view name = "title.mp4";
+// `name` as the whole path or its last component, in any case.
+static bool IsMovieFile(std::string_view path, std::string_view name) {
     if (path.size() < name.size()) {
         return false;
     }
@@ -31,6 +30,13 @@ static bool IsTitleMovie(std::string_view path) {
 }
 
 namespace Libraries::AvPlayer {
+
+// resogun: set while a player holds video/menu.mp4 as its source (see MenuMoviePlaying).
+static std::atomic_bool menu_movie_playing{false};
+
+bool MenuMoviePlaying() {
+    return menu_movie_playing.load(std::memory_order_relaxed);
+}
 
 void PS4_SYSV_ABI AvPlayerState::AutoPlayEventCallback(void* opaque, AvPlayerEvents event_id,
                                                        s32 source_id, void* event_data) {
@@ -137,6 +143,9 @@ AvPlayerState::~AvPlayerState() {
     if (m_title_movie) {
         runtime_pad_title_movie(0);
     }
+    if (m_menu_movie) {
+        menu_movie_playing.store(false, std::memory_order_relaxed);
+    }
     {
         std::unique_lock lock(m_source_mutex);
         m_up_source.reset();
@@ -173,9 +182,13 @@ bool AvPlayerState::AddSource(std::string_view path, AvPlayerSourceType source_t
         }
     }
     AddSourceEvent();
-    if (IsTitleMovie(path)) {
+    if (IsMovieFile(path, "title.mp4")) {
         m_title_movie = true;
         runtime_pad_title_movie(1);
+    }
+    if (IsMovieFile(path, "menu.mp4")) {
+        m_menu_movie = true;
+        menu_movie_playing.store(true, std::memory_order_relaxed);
     }
     return true;
 }

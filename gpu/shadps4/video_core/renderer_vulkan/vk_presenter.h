@@ -3,8 +3,11 @@
 
 #pragma once
 
-
+#include <array>
+#include <atomic>
 #include <condition_variable>
+#include <memory>
+#include <mutex>
 
 #include "core/libraries/videoout/buffer.h"
 #include "video_core/renderer_vulkan/host_passes/pp_pass.h"
@@ -100,6 +103,31 @@ public:
     Frame* PrepareLastFrame();
 
 private:
+    // resogun: the main menu movie's side shades (left, right edge-column medians in the frame
+    // encoding, sampled from presented frames by SampleMenuShade for the post process and RCAS
+    // passes); held shared so the deferred readback that fills it outlives a frame.
+    struct MenuShadeState {
+        std::mutex mutex;
+        std::array<std::array<float, 3>, 2> shade{};
+        std::atomic_bool pending{false};
+    };
+    std::shared_ptr<MenuShadeState> menu_shade_state{std::make_shared<MenuShadeState>()};
+    // resogun: the sample SampleMenuShade recorded into the pending submission (present
+    // thread only); FinishMenuShadeSample hands it to the deferred read after that submission.
+    VkBuffer menu_shade_buffer{};
+    VmaAllocation menu_shade_allocation{};
+    void* menu_shade_mapped{};
+    u32 menu_shade_height{};
+    vk::Format menu_shade_format{};
+    bool menu_shade_recorded{};
+    /// resogun: copies `frame`'s two movie-edge columns (layout TransferSrcOptimal, as
+    /// SampleForSplash reads it) and stores their medians as the side shades once the GPU is
+    /// done; skipped while a previous sample is in flight, the movie is not playing, or the
+    /// picture is not wider than 16:9.
+    void SampleMenuShade(vk::CommandBuffer cmdbuf, const Frame& frame);
+    /// resogun: queues the deferred read of the sample SampleMenuShade recorded, after the
+    /// submission carrying its copy (Present calls this right after that Flush).
+    void FinishMenuShadeSample(Scheduler& scheduler);
     Frame* GetRenderFrame();
 
     void RecreateFrame(Frame* frame, u32 width, u32 height);
