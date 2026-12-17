@@ -409,8 +409,8 @@ void ChangeDisplayRow(int row, int delta) {
     }
     case RowFps: s.frame_rate = StepValue(G::FrameRates, s.frame_rate.load(), delta); break;
     case RowRender: {
-        static constexpr std::array<int, 4> renders{ResogunSettings::Render4k, ResogunSettings::Render1080p,
-                                                    ResogunSettings::Render720p, ResogunSettings::Render480p};
+        static constexpr std::array<int, 4> renders{ResogunSettings::Render480p, ResogunSettings::Render720p,
+                                                    ResogunSettings::Render1080p, ResogunSettings::Render4k};
         s.render_resolution = StepValue(renders, s.render_resolution.load(), delta);
         break;
     }
