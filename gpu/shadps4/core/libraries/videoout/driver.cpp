@@ -73,8 +73,14 @@ constexpr u32 PixelFormatBpp(PixelFormat pixel_format) {
 }
 
 VideoOutDriver::VideoOutDriver(u32 width, u32 height) {
-    main_port.resolution.full_width = width;
-    main_port.resolution.full_height = height;
+    // resogun: the full raster is the PS4's 1920x1080 (3840x2160 in 4k mode); the pane is the
+    // picture, widened for a non-16:9 output (emulator_settings.h). The engine picks its PS4 Pro
+    // display size when the full width is over 1920 (eboot 0x59120b) and takes its aspect ratio
+    // from the pane, so a widened full width at 1080p picked the Pro size while the base-mode
+    // scene was built, and its buffers were never allocated.
+    const u32 raster_width = ResogunRender4k() ? 3840 : 1920;
+    main_port.resolution.full_width = raster_width;
+    main_port.resolution.full_height = raster_width / 2;
     main_port.resolution.pane_width = width;
     main_port.resolution.pane_height = height;
     const char* separate = std::getenv("RESOGUN_PRESENT_THREAD");

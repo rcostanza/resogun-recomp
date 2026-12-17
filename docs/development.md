@@ -143,10 +143,13 @@ into a width at 2160 lines (2880 for 4:3, 3456 for 16:10, 5120 for 2560x1080, 76
 3840 for 16:9). These
 things make the engine use it:
 
-- the video out is that wide (half in 1080p mode; `emulator_settings.h`). The engine takes its
-  aspect ratio from the video out's size (with the camera correction below, a wider picture keeps
-  the PS4's vertical view and shows more to the sides, Hor+; 4:3 keeps its horizontal view and
-  shows more above and below, Vert+);
+- the video out's pane is that wide (half in 1080p mode; `emulator_settings.h`), its full raster
+  the PS4's 1920x1080 / 3840x2160 (`driver.cpp`): the engine takes its aspect ratio from the pane
+  (with the camera correction below, a wider picture keeps the PS4's vertical view and shows more
+  to the sides, Hor+; 4:3 keeps its horizontal view and shows more above and below, Vert+), and
+  its PS4 Pro display size from a full width over 1920 (eboot 0x59120b) — a widened full width at
+  1080p made it take the Pro size while base mode (`sceKernelIsNeoMode` off) built the scene, so
+  the level load crashed on buffers that were never allocated;
 - `runtime_game_widen` (src/runtime_game.c) writes it into the size table, so the display buffers
   match;
 - the same function puts a jmp to a stub at the start of the engine's three create functions
