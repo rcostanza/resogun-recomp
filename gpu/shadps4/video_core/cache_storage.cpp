@@ -13,16 +13,19 @@
 
 #include <miniz.h>
 
+#include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <future>
 #include <mutex>
 #include <queue>
+#include <thread>
 
 namespace {
 
 std::mutex submit_mutex{};
-u32 num_requests{};
+std::atomic<u32> num_requests{}; // resogun: atomic so Flush can poll it without submit_mutex
 std::condition_variable_any request_cv{};
 std::queue<std::packaged_task<void()>> req_queue{};
 std::mutex m_request{};
@@ -40,7 +43,8 @@ void ProcessIO(const std::stop_token& stoken) {
     while (!stoken.stop_requested()) {
         {
             std::unique_lock lk{submit_mutex};
-            Common::CondvarWait(request_cv, lk, stoken, [&] { return num_requests; });
+            Common::CondvarWait(request_cv, lk, stoken,
+                                [&] { return num_requests.load(std::memory_order_relaxed) != 0; });
         }
 
         if (stoken.stop_requested()) {
@@ -120,11 +124,29 @@ void DataBase::Open() {
     opened = true;
 }
 
+void DataBase::Flush() {
+    if (!opened) {
+        return;
+    }
+    // resogun: bounded, so a game still enqueueing at exit (its threads run on while the window
+    // thread leaves by _Exit) cannot hold the exit open; the queue is normally empty by then.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (num_requests.load(std::memory_order_acquire)) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            LOG_WARNING(Render, "Pipeline cache: {} saves still queued at exit, giving up on them",
+                        num_requests.load(std::memory_order_relaxed));
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
+
 void DataBase::Close() {
     if (!IsOpened()) {
         return;
     }
 
+    Flush(); // resogun: request_stop alone discards whatever the IO thread has not written yet
     io_worker.request_stop();
     io_worker.join();
 

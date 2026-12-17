@@ -28,6 +28,9 @@ public:
 
     void Open();
     void Close();
+    /// resogun: waits (bounded) until every queued save is written, so blobs compiled this
+    /// session reach disk before an exit that runs no destructors (window close _Exit).
+    void Flush();
     [[nodiscard]] bool IsOpened() const {
         return opened;
     }

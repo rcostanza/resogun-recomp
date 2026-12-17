@@ -53,6 +53,11 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
     vk::Device device, vk::PipelineCache cache, const vk::GraphicsPipelineCreateInfo& info,
     const GraphicsPipelineKey& key, const vk::PipelineBinaryKeyKHR& global_key,
     const std::filesystem::path& directory);
+/// resogun: the same on-disk driver binaries for compute pipelines (which are built on the GPU
+/// thread, so a compile is a frame hitch the graphics ones avoid by restoring in the background).
+vk::ResultValue<vk::UniquePipeline> CreateCachedComputePipeline(
+    vk::Device device, vk::PipelineCache cache, const vk::ComputePipelineCreateInfo& info,
+    const vk::PipelineBinaryKeyKHR& global_key, const std::filesystem::path& directory);
 void ReportPipelineBinaryCache();
 
 void RegisterPipelineData(const ComputePipelineKey& key,

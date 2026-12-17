@@ -399,16 +399,20 @@ void ReportPipelineBinaryCache() {
                 static_cast<unsigned long long>(PipelineBinaryCache::shared_reused.load()));
 }
 
-vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
-    vk::Device device, vk::PipelineCache cache, const vk::GraphicsPipelineCreateInfo& info,
-    const GraphicsPipelineKey& key, const vk::PipelineBinaryKeyKHR& global_key,
-    const std::filesystem::path& directory) {
+// resogun: driver-binary restore/capture shared by graphics and compute pipelines; only the
+// create call differs (CreateFn returns the matching ResultValue<Unique...Pipeline>).
+template <typename Info, typename CreateFn>
+auto CreateCachedPipelineImpl(vk::Device device, vk::PipelineCache cache, const Info& info,
+                              const vk::PipelineBinaryKeyKHR& global_key,
+                              const std::filesystem::path& directory,
+                              const CreateFn& create_dispatch)
+    -> decltype(create_dispatch(cache, info)) {
     using namespace PipelineBinaryCache;
     const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;
     const bool enabled = global_key.keySize && EmulatorSettings.IsPipelineCacheEnabled();
     const auto create = [&](vk::PipelineCache used_cache, const auto& used_info, bool restored) {
         const auto started = std::chrono::steady_clock::now();
-        auto result = device.createGraphicsPipelineUnique(used_cache, used_info);
+        auto result = create_dispatch(used_cache, used_info);
         const auto ns = u64(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                 std::chrono::steady_clock::now() - started)
                                 .count());
@@ -590,6 +594,26 @@ vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
         ++binary_errors;
     }
     return result;
+}
+
+vk::ResultValue<vk::UniquePipeline> CreateCachedGraphicsPipeline(
+    vk::Device device, vk::PipelineCache cache, const vk::GraphicsPipelineCreateInfo& info,
+    const GraphicsPipelineKey& key, const vk::PipelineBinaryKeyKHR& global_key,
+    const std::filesystem::path& directory) {
+    (void)key; // the driver key names the file; the emulator key only built the create info
+    return CreateCachedPipelineImpl(
+        device, cache, info, global_key, directory, [&](vk::PipelineCache used_cache, const auto& used_info) {
+            return device.createGraphicsPipelineUnique(used_cache, used_info);
+        });
+}
+
+vk::ResultValue<vk::UniquePipeline> CreateCachedComputePipeline(
+    vk::Device device, vk::PipelineCache cache, const vk::ComputePipelineCreateInfo& info,
+    const vk::PipelineBinaryKeyKHR& global_key, const std::filesystem::path& directory) {
+    return CreateCachedPipelineImpl(
+        device, cache, info, global_key, directory, [&](vk::PipelineCache used_cache, const auto& used_info) {
+            return device.createComputePipelineUnique(used_cache, used_info);
+        });
 }
 
 // resogun: RESOGUN_PARALLEL_WARMUP=1. The cache store is still read and the shader modules created in
@@ -1778,6 +1802,7 @@ void PipelineCache::StopWarmUp() {
 void PipelineCache::Sync() {
     StopWarmUp();
     FinishCompilations();
+    ReportPipelineBinaryCache();
     Storage::DataBase::Instance().Close();
 }
 

@@ -32,6 +32,7 @@
 #include "core/signals.h"
 #include "sdl_window.h"
 #include "video_core/renderer_vulkan/vk_rasterizer.h"
+#include "video_core/cache_storage.h" // resogun: shader cache flush at window close, below
 
 extern "C" {
 // runtime_memory.c
@@ -276,6 +277,12 @@ extern "C" int resogun_gpu_init(const ResogunGpuConfig* config) {
         ResogunSettings::SaveDisplayIfChanged();
         runtime_report();
         std::fflush(stdout);
+        // resogun: _Exit runs no destructors, so drain the shader cache's write queue first:
+        // compiles publish on the still-running GPU thread, so re-check a few times for them.
+        for (int i = 0; i < 3; ++i) {
+            Storage::DataBase::Instance().Flush();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
         std::_Exit(0);
     });
     g_window_thread.detach();

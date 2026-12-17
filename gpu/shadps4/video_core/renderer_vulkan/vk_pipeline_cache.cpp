@@ -419,6 +419,9 @@ PipelineCache::~PipelineCache() {
     StopDiskPrefetch();
     StopBinaryConversion();
     FinishCompilations();
+    // resogun: Sync() had no caller, so the publishes above queued saves nothing drained; Close
+    // drains the queue (the window-close _Exit path flushes it separately, before _Exit).
+    Storage::DataBase::Instance().Close();
 }
 
 // resogun: shader/pipeline compile time on the GPU thread, reported by RESOGUN_FRAME_STATS.
