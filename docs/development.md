@@ -154,6 +154,19 @@ where the readback downloads documented below also wait less for the queue to dr
 picture sharpness everywhere. At 480p the bloom pyramid must scale too, or `bloom_1_2_target`
 (960x544) would exceed the 854x480 scene.
 
+`render_resolution=auto` is the same scaling at the picture's height: `AutoRenderResolution`
+(`resogun_settings.h`, resolved in `window.cpp` where `startup_width_4k` is set, before the
+loader reads the mode) takes the startup picture's height, down to even lines and clamped to
+480..2160, and renders the base scene at exactly that up to 1440 lines (a scaled checkerboard
+scene shades fewer pixels per frame than native 1080p below 2160 lines -- at 1440 it looked
+worse than 1080p -- and a base scene at 2160 outgrows the pools the engine sizes in base mode
+and crashes; 1440 was verified with a level load). Above 1440 it is the stock PS4 Pro mode
+(2160-line checkerboard filtered down to the picture). Every size follows the same formulae as
+720p/480p (the stub, `ScaledWidth`, the pane in `emulator_settings.h`); the file's scene-height
+clamp in `runtime_game_widen` is 2160. One texture-cache consequence: at 1440 the display
+buffer's alt-tile and non-alt views differ only by macro padding, handled in `ResolveOverlap`
+(`alt_padding_only` expands into the requested layout so one image serves both bindings).
+
 ### Aspect ratios (4:3, 16:10, 21:9, 32:9)
 
 The `aspect_ratio` setting picks the picture's shape: in windowed mode the window has it (its size

@@ -10,6 +10,7 @@ text as a break.
 - Added 480p and 720p rendering resolution options. These will reduce GPU usage, useful for lower spec devices
 - Fixed audio crackling in the main menu with a DualSense connected over USB (#23)
 - Fixed occasional stutters when a level loads
+- Added an Auto rendering resolution that matches your display's height, from 480p up to 4K
 
 ## v0.16
 

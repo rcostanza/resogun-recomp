@@ -34,13 +34,15 @@ public:
     s32 GetGpuId() { static const auto value = s32(Number("RESOGUN_GPU_ID", -1)); return value; }
     // resogun: the video out pane size, 3840x2160 with render_resolution=4k (resogun_render_4k),
     // half with 1080p; scaled for the output ratio (resogun_width_4k: 3456 at 16:10, 5120 at
-    // 21:9) and, with render_resolution=720p/480p, to the scene height (resogun_scene_height:
-    // the pane and the engine's display row are the same size, runtime_game.c). The engine
+    // 21:9) and, with render_resolution=720p/480p or auto, to the scene height
+    // (resogun_scene_height: the pane and the engine's display row are the same size,
+    // runtime_game.c; the checkerboard pane is twice the scene, as the display rows are).
+    // The engine
     // takes its aspect ratio from the pane; the full raster stays the PS4's
     // 1920x1080 / 3840x2160 (driver.cpp), or the engine takes its Pro display size whenever the
     // full width is over 1920.
-    u32 GetInternalScreenWidth() { static const auto value = u32(Number("RESOGUN_INTERNAL_WIDTH", ResogunRender4k() ? resogun_width_4k() : ResogunSettings::ScaledWidth(resogun_width_4k() / 2, resogun_scene_height()))); return value; }
-    u32 GetInternalScreenHeight() { static const auto value = u32(Number("RESOGUN_INTERNAL_HEIGHT", ResogunRender4k() ? 2160 : resogun_scene_height())); return value; }
+    u32 GetInternalScreenWidth() { static const auto value = u32(Number("RESOGUN_INTERNAL_WIDTH", ResogunSettings::ScaledWidth(resogun_width_4k() / 2, resogun_scene_height()) * (ResogunRender4k() ? 2 : 1))); return value; }
+    u32 GetInternalScreenHeight() { static const auto value = u32(Number("RESOGUN_INTERNAL_HEIGHT", resogun_scene_height() * (ResogunRender4k() ? 2 : 1))); return value; }
     // resogun: Relaxed by default: without readbacks, guest code that reads GPU-written
     // vertices sees stale data; Relaxed costs no measurable frame rate.
     u32 GetReadbacksMode() { static const auto value = u32(Number("RESOGUN_READBACKS", GpuReadbacksMode::Relaxed)); return value; }

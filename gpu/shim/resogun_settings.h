@@ -45,11 +45,14 @@ inline constexpr std::string_view CheatKeys[CheatCount] = {"cheat_invulnerabilit
 /// runtime_game_widen): the engine has no such sizes of its own, but creating every scene
 /// target smaller, with the display buffers and the video out pane to match, keeps its own
 /// size arithmetic (viewports, the preview atlas layout) consistent at the smaller size.
-enum RenderResolution : int { Render1080p = 0, Render4k, Render720p, Render480p, RenderResolutionCount };
-inline constexpr std::string_view RenderResolutionKeys[RenderResolutionCount] = {"1080p", "4k", "720p", "480p"};
+/// Auto (AutoRenderResolution below) is the exact startup picture's height instead, as the
+/// base scene up to 1440 lines and the PS4 Pro mode above it.
+enum RenderResolution : int { Render1080p = 0, Render4k, Render720p, Render480p, RenderAuto, RenderResolutionCount };
+inline constexpr std::string_view RenderResolutionKeys[RenderResolutionCount] = {"1080p", "4k", "720p", "480p", "auto"};
 
 /// Height of the base-mode scene in lines for a RenderResolution (1080 for 1080p and 4k, whose
-/// checkerboard scene is native): the 720p and 480p scene targets are this/1080 of the PS4's.
+/// checkerboard scene is native, and for unresolved auto): the 720p and 480p scene targets are
+/// this/1080 of the PS4's.
 inline int SceneHeight(int render) {
     return render == Render720p ? 720 : render == Render480p ? 480 : 1080;
 }
@@ -60,6 +63,17 @@ inline int ScaledWidth(int width, int scene_height) {
     if (scene_height == 1080) return width;
     const int scaled = int((1LL * width * scene_height + 1080) / 2160) * 2;
     return scaled > 0 ? scaled : 2;
+}
+
+/// render_resolution=auto for a picture `height` lines high, at start (window.cpp, where
+/// startup_width_4k is set): {render_resolution, scene_height} for the exact height, down to
+/// even lines and clamped to [480, 2160] -- the base scene that high up to 1440 lines (above
+/// it the base scene's targets outgrow the pools the engine sizes in base mode; a checkerboard
+/// scene at half the height would shade fewer pixels than native 1080p below 2160 lines), and
+/// above 1440 the PS4 Pro mode (2160-line checkerboard, filtered down to the picture).
+inline std::pair<int, int> AutoRenderResolution(int height) {
+    const int h = std::clamp(height & ~1, 480, 2160);
+    return h > 1440 ? std::pair{Render4k, 1080} : std::pair{Render1080p, h};
 }
 
 /// The game's display width at 2160 lines for an output of w x h: 3840 (16:9) for a 16:9 output
@@ -183,8 +197,13 @@ struct Values {
     std::atomic<int> frame_rate{60};
     /// Speaker layout of the game's audio (AudioChannels), read when the game opens its ports.
     std::atomic<int> audio_channels{AudioChannelsAuto};
-    /// RenderResolution, 4k by default; read once, before the game starts.
+    /// RenderResolution, 4k by default; read once, before the game starts. With
+    /// render_resolution=auto the window replaces it at start with the resolved mode (and
+    /// startup_scene_height below).
     int startup_render_resolution = Render4k;
+    /// Lines of the base (or checkerboard) scene at start: SceneHeight of the setting, or for
+    /// auto the resolved height (AutoRenderResolution). Read once.
+    int startup_scene_height = 1080;
     /// What the Display Settings pages save for the next start.
     std::atomic<int> render_resolution{Render4k};
     /// FSR 1 RCAS sharpening of the picture as the window shows it (key sharpening,

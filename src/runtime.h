@@ -48,8 +48,8 @@ void runtime_game_set_image(unsigned char *image);
 /* At each flip, on the game's thread (videoout, gnmdriver): settings.ini frame_rate onto the
  * engine's frame clock when they differ. */
 void runtime_game_frame_rate(void);
-/* A picture other than 16:9 (width_4k = resogun_width_4k(), not 3840), or a 720p/480p render
- * resolution (resogun_scene_height() not 1080): the engine's display size table and scene
+/* A picture other than 16:9 (width_4k = resogun_width_4k(), not 3840), or a scaled scene
+ * (720p/480p/auto: resogun_scene_height() not 1080): the engine's display size table and scene
  * targets are resized (both dimensions, for the smaller resolutions) to match. At load, before
  * the image is protected. 0, with a log line, when the image is not eboot 01.10 as expected. */
 int runtime_game_widen(unsigned char *image, uint32_t width_4k);

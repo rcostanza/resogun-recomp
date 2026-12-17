@@ -881,6 +881,21 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
             cache_image.info.resources.levels == 1 && image_info.resources.layers == 1 &&
             cache_image.info.resources.layers == 1;
 
+        // resogun: only the alt-tile bit differs (same format, type, tile mode, pitch, size and
+        // resources): the guest sizes differ by alt macro padding alone (a 2560x1440 surface is
+        // 0xe60000 with alt off, 0xf00000 with alt on at 128-line macro height). Handled below by
+        // expanding into the requested layout, so one image serves both bindings -- creating a
+        // second one instead leaves the VideoOut surface reading a stale image.
+        const bool alt_padding_only = image_info.alt_tile != cache_image.info.alt_tile &&
+                                      image_info.tile_mode == cache_image.info.tile_mode &&
+                                      image_info.type == cache_image.info.type &&
+                                      image_info.pixel_format == cache_image.info.pixel_format &&
+                                      image_info.size == cache_image.info.size &&
+                                      image_info.pitch == cache_image.info.pitch &&
+                                      image_info.resources == cache_image.info.resources &&
+                                      image_info.num_samples == cache_image.info.num_samples &&
+                                      image_info.num_bits == cache_image.info.num_bits;
+
         // Size and resources are less than or equal, use image view.
         if (image_info.pixel_format != cache_image.info.pixel_format ||
             image_info.guest_size <= cache_image.info.guest_size || pow2_padding_only) {
@@ -894,6 +909,11 @@ std::tuple<ImageId, int, int> TextureCache::ResolveOverlap(const ImageInfo& imag
         // Size and resources are greater, expand the image.
         if (image_info.type == cache_image.info.type &&
             image_info.resources > cache_image.info.resources) {
+            return {ExpandImage(image_info, cache_image_id), -1, -1};
+        }
+
+        // resogun: alt padding only (above): expand into the requested layout.
+        if (alt_padding_only) {
             return {ExpandImage(image_info, cache_image_id), -1, -1};
         }
 

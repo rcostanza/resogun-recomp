@@ -161,6 +161,13 @@ WindowSDL::WindowSDL(s32 width_, s32 height_, const char* title) : width{width_}
             std::tie(w, h) = choice.picture;
         }
         settings.startup_width_4k = ResogunSettings::WideWidth4k(w, h);
+        if (settings.startup_render_resolution == ResogunSettings::RenderAuto) {
+            const auto [render, scene] = ResogunSettings::AutoRenderResolution(h);
+            settings.startup_render_resolution = render;
+            settings.startup_scene_height = scene;
+            std::printf("Display: render resolution auto matches the %dx%d picture at %d lines%s\n", w, h,
+                        std::clamp(h & ~1, 480, 2160), render == ResogunSettings::Render4k ? " (4K checkerboard)" : "");
+        }
         std::printf("Display: %s %dx%d (%s): the game's picture is %dx2160%s\n",
                     mode == ResogunGraphics::Windowed ? "window" : "fullscreen picture", w, h,
                     ResogunSettings::AspectLabel(w, h).c_str(), settings.startup_width_4k.load(),

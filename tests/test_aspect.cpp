@@ -62,6 +62,19 @@ int main() {
     assert(ScaledWidth(1920, 480) == 854 && ScaledWidth(960, 480) == 426);
     assert(ScaledWidth(2560, 720) == 1706 && ScaledWidth(3840, 480) == 1706);
     assert(ScaledWidth(1920, 1080) == 1920 && ScaledWidth(1292, 1080) == 1292);
+    assert(ScaledWidth(1920, 800) == 1422 && ScaledWidth(960, 800) == 712);
+
+    // Auto: the exact picture height, clamped to even lines in [480, 2160]; the base scene that
+    // high up to 1440p, the stock PS4 Pro mode above it.
+    assert((AutoRenderResolution(800) == std::pair{Render1080p, 800}));
+    assert((AutoRenderResolution(1080) == std::pair{Render1080p, 1080}));
+    assert((AutoRenderResolution(1440) == std::pair{Render1080p, 1440}));
+    assert((AutoRenderResolution(1600) == std::pair{Render4k, 1080}));
+    assert((AutoRenderResolution(2160) == std::pair{Render4k, 1080}));
+    assert((AutoRenderResolution(400) == std::pair{Render1080p, 480}));
+    assert((AutoRenderResolution(3000) == std::pair{Render4k, 1080}));
+    assert((AutoRenderResolution(1099) == std::pair{Render1080p, 1098}));
+    assert(SceneHeight(RenderAuto) == 1080); /* unresolved auto defaults to the native scene */
 
     // A window moving to another shape takes the size nearest in height.
     assert((NearestHeight({{3440, 1440}, {2560, 1080}, {1720, 720}}, 1080) == Size{2560, 1080}));

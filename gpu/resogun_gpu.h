@@ -59,7 +59,9 @@ void resogun_gpu_request_quit(void);
 int resogun_render_4k(void);
 /* Lines of the base-mode scene for render_resolution: 720 or 480 with render_resolution=720p or
  * 480p (its scene targets and display buffers are scaled to this at start, runtime_game.c),
- * 1080 otherwise (1080p native, and 4k's checkerboard scene is native too). */
+ * 1080 otherwise (1080p native, and 4k's checkerboard scene is native too); with
+ * render_resolution=auto the startup picture's height up to 1440, then 1080 in checkerboard
+ * mode (AutoRenderResolution). */
 int resogun_scene_height(void);
 /* The game's display width at 2160 lines: 3840 (16:9) for a 16:9 or narrower output, up to 7680
  * (32:9) for a wider one; the output at start decides (the window's size, the desktop's in

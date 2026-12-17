@@ -94,7 +94,7 @@ Resogun's add-ons (the extra ships and skins) carry no data of their own: the ga
   size from the screen and the aspect ratio, with black bars when the screen is of another shape;
 - VSync, and tearing with VSync off (the least input delay);
 - frame rate: 30, 60, 90, 120, 144 or 180 (30 for PCs that cannot hold 60), held to what your display refreshes at (180 on a 120 Hz display runs at 120) unless VSync is off with tearing allowed;
-- render resolution (4K, 1080p, 720p or 480p, at the next start);
+- render resolution (Auto, matching the picture's height, 4K, 1080p, 720p or 480p, at the next start);
 - sharpening (AMD FSR 1 RCAS, on by default), applied at once; **F9** also switches it over the game, to compare;
 - HDR, the game's own HDR output on an HDR display (at the next start; on Windows, turn on **Use HDR** in Display settings first).
 

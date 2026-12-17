@@ -231,6 +231,55 @@ int main(void) {
         assert(((CreateTarget)(img + 0x476aa0))(NULL, "mrt_albedo", 0xfac00a, 1920, 1080, NULL) == 1706);
         assert(((CreateDepth)(img + 0x478840))(NULL, "ssao_occlusion", 960, 540, 1, NULL) == 854);
     }
+    /* Auto at an exact base height (1280x800's 800 lines): the table and every scene target scale
+     * by 800/1080, bloom included (960x544 -> 712x402). */
+    scene_height_stub = 800;
+    {
+        unsigned char *img = ready_image(size, table);
+        stand_in_height(img + 0x476aa0, 0x28);
+        assert(runtime_game_widen(img, 3840));
+        sizes = (const uint32_t *)(img + 0xa5d120);
+        assert(sizes[0] == 1422 && sizes[1] == 800 && sizes[2] == 2844 && sizes[3] == 1600);
+        assert(((CreateTarget)(img + 0x476aa0))(NULL, "mrt_albedo", 0xfac00a, 1920, 1080, NULL) == 800);
+        assert(((CreateTarget)(img + 0x476aa0))(NULL, "bloom_1_2_target", 0xfac00a, 960, 544, NULL) == 402);
+        assert(((CreateDepth)(img + 0x478840))(NULL, "ssao_occlusion", 960, 540, 1, NULL) == 712);
+    }
+    /* A target already created at the display size (sdr2hdr_tmp for video, sized from the patched
+     * table) is not scaled again: at 1440 lines it stays 2560x1440 (not 3414x1920, which cropped
+     * the intro), at 720 lines 1280x720 (not 854x480). */
+    scene_height_stub = 1440;
+    {
+        unsigned char *img = ready_image(size, table);
+        assert(runtime_game_widen(img, 3840));
+        assert(((CreateTarget)(img + 0x476aa0))(NULL, "sdr2hdr_tmp", 0xfac00a, 2560, 1440, NULL) == 2560);
+    }
+    scene_height_stub = 720;
+    {
+        unsigned char *img = ready_image(size, table);
+        stand_in_height(img + 0x476aa0, 0x28);
+        assert(runtime_game_widen(img, 3840));
+        assert(((CreateTarget)(img + 0x476aa0))(NULL, "sdr2hdr_tmp", 0xfac00a, 1280, 720, NULL) == 720);
+    }
+    /* Auto at an exact base height above the native scene (1440 lines): the table and targets
+     * scale up by 4/3 (the Pro row twice the base row, unused in base mode). */
+    scene_height_stub = 1440;
+    {
+        unsigned char *img = ready_image(size, table);
+        stand_in_height(img + 0x476aa0, 0x28);
+        assert(runtime_game_widen(img, 3840));
+        sizes = (const uint32_t *)(img + 0xa5d120);
+        assert(sizes[0] == 2560 && sizes[1] == 1440 && sizes[2] == 5120 && sizes[3] == 2880);
+        assert(((CreateTarget)(img + 0x476aa0))(NULL, "mrt_albedo", 0xfac00a, 1920, 1080, NULL) == 1440);
+        assert(((CreateDepth)(img + 0x478840))(NULL, "ssao_occlusion", 960, 540, 1, NULL) == 1280);
+    }
+    /* A scene height over 2160 is clamped back to the native scene. */
+    scene_height_stub = 3000;
+    {
+        unsigned char *img = ready_image(size, table);
+        assert(runtime_game_widen(img, 3840));
+        sizes = (const uint32_t *)(img + 0xa5d120);
+        assert(sizes[0] == 1920 && sizes[1] == 1080 && sizes[2] == 3840 && sizes[3] == 2160);
+    }
     scene_height_stub = 1080;
     puts("wide: ok");
     return 0;

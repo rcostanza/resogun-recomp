@@ -96,7 +96,8 @@ void runtime_game_frame_rate(void) {
  * name, width, height, ...); each starts with a jmp to a stub that widens the size before the
  * function's own prologue runs (narrows it, for 4:3 and 16:10). The main menu's panels
  * (menu_slide_*, dummy_depth*) are drawn on 3D cards and keep their size.
- * With render_resolution=720p or 480p the stub also scales both dimensions of the same targets
+ * With a scene height other than 1080 (render_resolution=720p, 480p, or auto at the picture's
+ * height) the stub also scales both dimensions of the same targets
  * by scene_height/1080 (resogun_scene_height), and the size table's display rows and the video
  * out pane are scaled to match (emulator_settings.h), so the engine's own size arithmetic --
  * the passes' viewports from the targets, the display buffers from the table -- stays
@@ -147,7 +148,11 @@ static ABI void wide_create(uint64_t *regs, uint64_t kind) {
     uint64_t *height_reg=&regs[kind==WIDE_TARGET ? R8 : RCX];
     const uint32_t height=(uint32_t)*height_reg, before=(uint32_t)*width;
     uint32_t after=runtime_game_wide_width(name,before,height,wide_4k), after_height=height;
-    if (scene_height!=1080 && (scene_target(name,before,height) || bloom_target(name))) {
+    /* A target already created at the display size (the base row: sdr2hdr_tmp for video is sized
+     * from the patched table, 2560x1440 at a 1440-line scene) is not scaled again -- scaled to
+     * 3414x1920, the intro's final copy cropped it to the top-left 2560x1440. */
+    if (scene_height!=1080 && (scene_target(name,before,height) || bloom_target(name)) &&
+        !(after==scene_scale(wide_4k/2) && after_height==scene_height)) {
         after=scene_scale(after);
         after_height=scene_scale(height);
     }
@@ -258,7 +263,7 @@ int runtime_game_widen(unsigned char *image, uint32_t width_4k) {
     wide_4k=width_4k;
     wide_verbose=runtime_verbose();
     scene_height=(uint32_t)resogun_scene_height();
-    if (!scene_height || scene_height>1080) scene_height=1080;
+    if (!scene_height || scene_height>2160) scene_height=1080; /* auto: at most 2160 lines */
     /* The display rows at the scene height (the Pro row twice the base row, as the table has
      * them): at 1080 this is width_4k/2 x1080 and width_4k x2160, as before. */
     sizes[0]=scene_scale(width_4k/2); sizes[1]=scene_height;

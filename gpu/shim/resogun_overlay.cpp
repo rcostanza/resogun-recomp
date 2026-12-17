@@ -409,8 +409,9 @@ void ChangeDisplayRow(int row, int delta) {
     }
     case RowFps: s.frame_rate = StepValue(G::FrameRates, s.frame_rate.load(), delta); break;
     case RowRender: {
-        static constexpr std::array<int, 4> renders{ResogunSettings::Render480p, ResogunSettings::Render720p,
-                                                    ResogunSettings::Render1080p, ResogunSettings::Render4k};
+        static constexpr std::array<int, 5> renders{ResogunSettings::Render480p, ResogunSettings::Render720p,
+                                                    ResogunSettings::Render1080p, ResogunSettings::Render4k,
+                                                    ResogunSettings::RenderAuto};
         s.render_resolution = StepValue(renders, s.render_resolution.load(), delta);
         break;
     }
@@ -498,11 +499,24 @@ DisplayRowText DisplayRowAt(int row) {
     }
     case RowRender: {
         const int value = s.render_resolution;
-        std::string text = value == ResogunSettings::Render4k ? "4K (3840 x 2160)"
-            : value == ResogunSettings::Render720p ? "720p"
-            : value == ResogunSettings::Render480p ? "480p" : "1080p";
-        if (value != s.startup_render_resolution) text += "  (after restart)";
+        // What the row will run at: auto resolves from the picture now showing (its height at the
+        // next start), the fixed modes are themselves; compared with the start's mode and scene
+        // height for the after-restart mark.
+        const int picture_height = s.display_mode == ResogunGraphics::Windowed ? ShownResolution().second
+                                                                                 : ShownFullscreen().second;
+        const auto selected = value == ResogunSettings::RenderAuto
+                                  ? ResogunSettings::AutoRenderResolution(picture_height)
+                                  : std::pair<int, int>{value, ResogunSettings::SceneHeight(value)};
+        std::string text = value == ResogunSettings::RenderAuto
+                               ? "Auto (" + std::to_string(std::clamp(picture_height & ~1, 480, 2160)) + "p)"
+                               : value == ResogunSettings::Render4k ? "4K (3840 x 2160)"
+                               : value == ResogunSettings::Render720p ? "720p"
+                               : value == ResogunSettings::Render480p ? "480p" : "1080p";
+        const std::pair<bool, int> wanted{selected.first == ResogunSettings::Render4k, selected.second},
+            running{s.startup_render_resolution == ResogunSettings::Render4k, s.startup_scene_height};
+        if (wanted != running) text += "  (after restart)";
         return {"Render resolution", text,
+                "Auto renders at the picture's height, from 480p to 4K (PS4 Pro mode above 1440p). "
                 "4K as on PS4 Pro, filtered down to the window: sharper. 1080p as on PS4; 720p and 480p render "
                 "the scene smaller, lighter still on the GPU. Applies after a restart."};
     }
