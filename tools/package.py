@@ -84,7 +84,7 @@ over this folder, just start the game: it prepares itself again from your dump t
 keeping your folders and settings. The game was tested with the unmodified dump of CUSA00038
 with update 1.10; with any other, setup warns once that the files are untested and might cause bugs.
 
-In the game: F10, or Select (Share/View) held for two seconds, opens the display settings (window,
+In the game: F10, or Select (Share/View) held for one second, opens the display settings (window,
 resolution, VSync, 60/90/120/144/180 FPS); F4, or Back on the title screen, asks to close the game.
 
 settings.ini (made by the setup) holds the window, audio and control options; one in your save
@@ -113,7 +113,7 @@ over this folder, just start the game: it prepares itself again from your dump t
 keeping your folders and settings. The game was tested with the unmodified dump of CUSA00038
 with update 1.10; with any other, setup warns once that the files are untested and might cause bugs.
 
-In the game: F10, or Select (Share/View) held for two seconds, opens the display settings (window,
+In the game: F10, or Select (Share/View) held for one second, opens the display settings (window,
 resolution, VSync, 60/90/120/144/180 FPS); F4, or Back on the title screen, asks to close the game.
 
 settings.ini (made by the setup) holds the window, audio and control options; one in your save

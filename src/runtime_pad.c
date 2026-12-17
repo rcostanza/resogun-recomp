@@ -320,7 +320,7 @@ static void host_read(PadData *d, int slot, SDL_Gamepad *g, uint8_t connected_co
  * exit prompt, as F4). What each button presses (Select the touchpad click, Start Options) is held
  * back while it is down and played as a MENU_TAP_US tap when it is let go without a shortcut; after
  * a shortcut, or while an overlay had the input, it is dropped. */
-enum { MENU_HOLD_US=2000000, MENU_TAP_US=60000 };
+enum { MENU_HOLD_US=1000000, MENU_TAP_US=60000 };
 typedef struct {
     SDL_GamepadButton button;
     const char *name;

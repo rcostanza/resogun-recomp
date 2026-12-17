@@ -128,7 +128,7 @@ ImTextureData* splash_texture = nullptr;
 std::atomic<int> splash_state{SplashNone}, splash_lit_frames{0};
 std::atomic<s64> splash_since{0}, splash_fade_from{0};
 std::chrono::steady_clock::time_point last_present{};
-// The Display Settings panel (F10, or Select or Start held for 2 s: src/runtime_pad.c). The row and
+// The Display Settings panel (F10, or Select or Start held for 1 s: src/runtime_pad.c). The row and
 // dirty flag are guarded by imgui_mutex; the values live in ResogunSettings.
 std::atomic<bool> display_open{false};
 
