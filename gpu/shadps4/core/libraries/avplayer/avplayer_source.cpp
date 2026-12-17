@@ -73,11 +73,17 @@ bool AvPlayerSource::Init(const AvPlayerInitData& init_data, std::string_view pa
         LOG_INFO(Lib_AvPlayer, "Opening {} through the game-provided file replacement", path);
         m_up_data_streamer = std::make_unique<AvPlayerFileStreamer>(init_data.file_replacement);
         if (!m_up_data_streamer->Init(path)) {
+            LOG_ERROR(Lib_AvPlayer,
+                      "Could not open {} through the game-provided file replacement", path);
             avformat_free_context(context);
             return false;
         }
         attach_custom_io();
-        if (AVPLAYER_IS_ERROR(avformat_open_input(&context, nullptr, nullptr, nullptr))) {
+        const int res = avformat_open_input(&context, nullptr, nullptr, nullptr);
+        if (AVPLAYER_IS_ERROR(res)) {
+            LOG_ERROR(Lib_AvPlayer,
+                      "Could not open {} through the game-provided file replacement: {}", path,
+                      av_err2str(res));
             return false;
         }
     } else {
@@ -89,7 +95,10 @@ bool AvPlayerSource::Init(const AvPlayerInitData& init_data, std::string_view pa
             return false;
         }
         LOG_INFO(Lib_AvPlayer, "Opening {} from host path {}", path, host);
-        if (AVPLAYER_IS_ERROR(avformat_open_input(&context, host, nullptr, nullptr))) {
+        const int res = avformat_open_input(&context, host, nullptr, nullptr);
+        if (AVPLAYER_IS_ERROR(res)) {
+            LOG_ERROR(Lib_AvPlayer, "Could not open {} at host path {}: {}", path, host,
+                      av_err2str(res));
             return false;
         }
     }
