@@ -272,7 +272,7 @@ the file changes; `p2:cross`, `p2:lx=0` press for user 2), `RESOGUN_PAD_RECORD` 
 |---|---|
 | `src/` | Loader (`loader.c`), launcher (`launcher.c`), the runtime (`runtime_*.c`) and the CPU rewrite (`isa_*.c`) |
 | `gpu/` | shadPS4's video core (`shadps4/`, changes marked `// resogun:`), the shim and overlay around it (`shim/`), CMake build |
-| `build.sh`, `build_windows.ps1`, `build_linux.sh` | The build (`build.sh`) and the local build, test and boot-check wrappers ([building.md](building.md)) |
+| `build.sh`, `build_windows.ps1`, `build_linux.sh`, `build.ps1` | The build (`build.sh`), the local build, test and boot-check wrappers, and `build.ps1`, the cross-platform local CI: both test suites and both packages, on Windows or Linux ([building.md](building.md)) |
 | `scripts/` | Building the game image: `prepare.py`, `link.py`, `isa_rewrite.py` |
 | `setup/` | `resogun-setup`, which sets up a release folder from a player's dump |
 | `res/` | The exes' icon, Windows resource script and manifests (`libs.manifest`: the DLL folder) |

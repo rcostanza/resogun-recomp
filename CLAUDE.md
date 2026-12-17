@@ -15,6 +15,11 @@ to it (or pass `--game DIR` to `run.py`). Tests that need it skip without it.
 - Tests: `bash build.sh --test` (runtime C tests and every CMake `*-test`), then
   `cd tests && python -m unittest discover -p "test_*.py"`. `build_windows.ps1 -Test -Run` /
   `build_linux.sh --test --run` do the build, both suites and a boot check in one go.
+  `build.ps1` with no options just builds and packages on either OS (`pwsh build.ps1` on Linux),
+  the artifacts `.github/workflows/build.yml` uploads; `-Test` runs both suites first, as CI does;
+  `-InstallDeps`
+  also installs the toolchain (see docs/building.md); `-Linux` builds the Linux artifact from
+  Windows via WSL or Docker.
 
 ## Conventions
 - Names are Resogun's: identifiers, files, env variables (`RESOGUN_*`), log prefixes and

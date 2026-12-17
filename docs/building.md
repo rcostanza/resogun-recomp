@@ -91,6 +91,18 @@ game for `-Timeout`/`--timeout` seconds (20 by default; `RESOGUN_GAME_DIR` names
 removes `out/` first. On Windows the script finds Git Bash (or MSYS2's bash) itself; on Linux it
 picks `clang-18`-style compiler names when there is no plain `clang`.
 
+`build.ps1` writes the same artifacts as CI's job (section 6), on either platform in one script:
+with no options it is just a quick build and both packages (the pinned embeddable Python downloaded
+and hash-checked on Windows), writing the `out/<release>...` artifacts CI uploads; `-Test` first
+runs `build.sh --test` and the Python tests, as CI does (on Linux also `clang-18` when present and
+`SDL_AUDIO_DRIVER=dummy`). Run `.\build.ps1` on Windows or `pwsh ./build.ps1` on Linux.
+`-SkipPackage` builds only, `-Clean` removes `out/` first,
+and `-InstallDeps` installs the toolchain (the CLANG64 `pacman` packages into an existing MSYS2, or
+`.github/scripts/ci-deps.sh` on Linux); there is no `-Run` boot check, as CI has no dump either.
+From Windows, `.\build.ps1 -Linux` builds the Linux artifact without leaving PowerShell: it runs
+the linux job's steps on Ubuntu 24.04 in the default WSL distro (as root) or in Docker
+(`-LinuxBackend Wsl|Docker|Auto`, Auto prefers WSL), and the tarballs land in `out\`.
+
 ### Linux
 
 The same commands build `out/resogun` (linked without PIE: host pointers handed to the game must stay
