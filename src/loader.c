@@ -400,8 +400,9 @@ static int thread_frames(CONTEXT *c, uintptr_t *out) {
     }
     return n;
 }
-/* Every other thread: name, tid, CPU time and frames, one line each. A thread is suspended only to
- * read its registers; its stack is read after it resumes (a hung thread's does not change). */
+/* Every other thread: name, tid, CPU time and frames, one line each. The frames are unwound while
+ * the thread is still suspended: its stack cannot change or be freed under the walk then, where
+ * resuming it first let RtlVirtualUnwind chase a moving stack and fault. */
 static void dump_threads(void) {
     HANDLE snap=CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);
     if (snap==INVALID_HANDLE_VALUE) return;
@@ -414,8 +415,12 @@ static void dump_threads(void) {
         CONTEXT c;
         memset(&c,0,sizeof(c));
         c.ContextFlags=CONTEXT_FULL;
-        BOOL got=FALSE;
-        if (SuspendThread(h)!=(DWORD)-1) { got=GetThreadContext(h,&c); ResumeThread(h); }
+        uintptr_t frames[HANG_FRAMES];
+        int n=0;
+        if (SuspendThread(h)!=(DWORD)-1) {
+            if (GetThreadContext(h,&c)) n=thread_frames(&c,frames);
+            ResumeThread(h);
+        }
         char name[64]="";
         PWSTR wide=NULL;
         if (SUCCEEDED(GetThreadDescription(h,&wide)) && wide) {
@@ -427,8 +432,6 @@ static void dump_threads(void) {
         if (GetThreadTimes(h,&created,&exited,&kernel,&user))
             ms=(double)((((uint64_t)kernel.dwHighDateTime<<32)|kernel.dwLowDateTime)+(((uint64_t)user.dwHighDateTime<<32)|user.dwLowDateTime))/1e4;
         CloseHandle(h);
-        uintptr_t frames[HANG_FRAMES];
-        const int n=got ? thread_frames(&c,frames) : 0;
         char line[HANG_FRAMES*(MAX_PATH+8)+256], where[MAX_PATH+64];
         int used=snprintf(line,sizeof(line),"Hang:   '%s' (tid %lu, %.0f ms CPU):",name[0] ? name : "?",entry.th32ThreadID,ms);
         for (int i=0;i<n && used>0 && (size_t)used<sizeof(line);++i) {
