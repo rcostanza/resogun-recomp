@@ -38,6 +38,9 @@ to it (or pass `--game DIR` to `run.py`). Tests that need it skip without it.
   changes there need a boot check (`python run.py --timeout 20`).
 - Releases are built by `tools/package.py` and must work from the unpacked zip alone: no repo, no
   MSYS2, no Python of the player's own. Never package game files or anything built from a dump.
+- Changelog entries (`CHANGELOG.md`) are for end users: they become the GitHub release text, so
+  describe the player's visible change in plain words ("Fixed stutters when a level loads"), not
+  the mechanism (no function or file names, no internal terms). One line each, as its header says.
 - Python edits on Windows: write files with LF line endings (`write_bytes`, or
   `open(path, 'w', newline='')`): text mode would turn the tree's LF into CRLF.
 - The DLC dumps are 22 entitlement-only add-ons (ships and skins; each folder holds only sce_sys,

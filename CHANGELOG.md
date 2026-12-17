@@ -9,6 +9,7 @@ text as a break.
 
 - Added 480p and 720p rendering resolution options. These will reduce GPU usage, useful for lower spec devices
 - Fixed audio crackling in the main menu with a DualSense connected over USB (#23)
+- Fixed occasional stutters when a level loads
 
 ## v0.16
 
